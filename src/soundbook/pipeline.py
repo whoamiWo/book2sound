@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from soundbook.assemble.m4b import AssembleResult, assemble_m4b
+from soundbook.assemble.m4b import AssembleResult, assemble_m4b, metadata_digest
 from soundbook.config import Policies, audio_path, cache_dir, work_dir
 from soundbook.config import audio_key as make_audio_key
 from soundbook.db import (
@@ -314,6 +314,10 @@ def build_artifact(
         audio=policies.audio,
         cover_path=cover[0] if cover else None,
         cover_sha256=cover[1] if cover else None,
+        author=book.info.author,
+        publisher=book.info.publisher,
+        date=book.info.date,
+        description=book.info.description,
         allow_loudnorm=allow_loudnorm,
     )
     save_artifact(
@@ -336,6 +340,11 @@ def build_artifact(
             "loudnorm_lra": policies.audio.loudnorm_lra,
             "cover_sha256": cover[1] if cover else None,
             "loudnorm_used": result.loudnorm_used,
+            "metadata_digest": metadata_digest(
+                title=book.info.title, author=book.info.author,
+                publisher=book.info.publisher, date=book.info.date,
+                description=book.info.description, language=policies.audio.language,
+            ),
             "content_sig": content_signature(db, book.info.book_id),
         },
     )

@@ -21,6 +21,32 @@ def test_simple_book_loads(tmp_path):
     assert book.info.title == "测试之书"
     assert book.info.language == "zh-CN"
     assert book.documents[0].blocks  # blocks are not empty
+    assert book.info.author is None
+    assert book.info.publisher is None
+    assert book.info.date is None
+
+
+def test_metadata_fields_are_loaded_from_epub(tmp_path):
+    import zipfile
+
+    path = make_epub(tmp_path / "metadata.epub", [Chapter("第一章", CHINESE_PARAGRAPHS[:2])])
+    rewritten = tmp_path / "metadata-rewritten.epub"
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(rewritten, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "OEBPS/content.opf":
+                text = data.decode()
+                text = text.replace(
+                    "<dc:title>测试之书</dc:title>",
+                    "<dc:title>测试之书</dc:title><dc:creator>作者甲</dc:creator>"
+                    "<dc:publisher>出版社乙</dc:publisher><dc:date>2024-03-04T00:00:00Z</dc:date>",
+                )
+                data = text.encode()
+            zout.writestr(item, data)
+    book = load_book(rewritten)
+    assert book.info.author == "作者甲"
+    assert book.info.publisher == "出版社乙"
+    assert book.info.date == "2024-03-04"
 
 
 def test_font_obfuscation_is_readable(tmp_path):

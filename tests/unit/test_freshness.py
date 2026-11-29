@@ -24,6 +24,7 @@ def _artifact(**build_opts_overrides):
         "loudnorm_lra": 11.0,
         "cover_sha256": None,
         "content_sig": "sig",
+        "metadata_digest": "meta",
     }
     opts.update(build_opts_overrides)
     return {"output_path": "/x/b.m4b", "build_opts": json.dumps(opts)}
@@ -83,6 +84,13 @@ def test_stale_when_cover_changes():
 
 def test_stale_when_content_changes():
     assert _artifact_is_fresh(_artifact(), "other", _policies(), None) is False
+
+
+def test_stale_when_metadata_changes():
+    assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
+                              metadata_sig="other") is False
+    assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
+                              metadata_sig="meta") is True
 
 
 def test_no_artifact_is_stale():

@@ -29,12 +29,13 @@ epub2m4b voices --lang z             # only Mandarin voices
 epub2m4b run book.epub --tts kokoro --voice zf_xiaobei -o book.m4b
 epub2m4b status                      # library overview
 epub2m4b status book.epub            # one book, including failed segments
+epub2m4b status book.epub --json      # machine-readable progress/state
 epub2m4b cache size                    # inspect FLAC cache usage
 epub2m4b cache verify --prune           # remove corrupt cached segments
 epub2m4b cache prune --unused           # remove cache files no longer referenced
 ```
 
-Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`), `--bitrate`, `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an output belonging to another book).
+Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`), `--bitrate`, `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an output belonging to another book). Progress lines include synthesis rate and ETA.
 
 For CPU Kokoro runs, start with `--jobs 1`: on the tested 10-core/20-thread machine it was faster than `--jobs 2` because multi-job mode limits each worker to one torch thread. Re-measure on other hardware; see [benchmarks](docs/benchmarks.md).
 

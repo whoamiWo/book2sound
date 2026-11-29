@@ -266,3 +266,25 @@ v5 计划 §3.9 把 spike 3 降级为安装检查：`soundfile` 不可用则段�
   `test_legacy_shared_work_files_are_removed_on_run`、`test_work_files_are_per_book`（改为断言
   work 目录被回收）、`tests/e2e/test_cache.py`（size/verify/prune/dry-run）、
   `test_connect_stamps_the_schema_version`、`test_schema_version_survives_reconnect`。
+
+## ADR-027 EPUB 元数据进入 M4B，纳入 artifact 指纹
+
+2026-11-29。0.4.0 的功能项：成品 M4B 原先只写 `title`/`artist="epub2m4b"`/`album`/`language`，
+播放器里作者信息缺失。
+
+- **提取**：`loader` 从 `epubx.Metadata` 读取 `creators`、`publisher`、`date`、`description`，
+  写入 `BookInfo.author/publisher/date/description`。作者行 `role='aut'` 优先，
+  没有 aut 时退化为全部 contributor（Calibre/Epubor 会塞入 `Epubor`、`eCore` 之类的
+  贡献者条目，但至少有名字总比空好）；`date` 截取前 10 位为 `YYYY-MM-DD`，无法解析则为 `None`。
+- **写入**：`build_ffmeta` 新增 `album/date/publisher/genre/comment`；`artist` 默认值从
+  `"epub2m4b"` 变为 `author or "epub2m4b"`。`build_ffmpeg_argv` 追加 audiobook 提示标签
+  `track=1/1`、`disc=1/1`、`compilation=1`，不改变音频参数。
+- **指纹**：新增 `m4b.metadata_digest()`（title/author/publisher/date/description/language 的
+  sha256）并入 `artifact_fingerprint`，同时把 `aac_profile` 也纳入（之前只在 CLI 的 build_opts
+  里比较，指纹本身缺这一项）。元数据变化会触发重新封装，但不重新合成——音频 key 不受影响。
+- **兼容**：旧 artifact 的 `build_opts` 没有 `metadata_digest`，首次 `run` 会重建一次。
+- **已知限制**：ffmpeg 的 `ipod` muxer 不写 `publisher`（MP4 无对应 atom），该字段只保留在
+  ffmetadata 输入中；`comment` 仅在书有 `dc:description` 时出现。
+- **版本**：`PIPELINE_VERSION` 不变（分段与缓存键不受影响），包版本升 `0.4.0`。
+  回归测试：`test_metadata_fields_are_loaded_from_epub`、`test_ffmeta_includes_book_metadata_and_escapes_values`、
+  `test_audiobook_tags_are_written`、`test_status_json`、`test_inspect_json`（新增 `text_fingerprint` 断言）。

@@ -16,6 +16,7 @@ import click
 from filelock import FileLock, Timeout
 
 from soundbook import DIST_NAME, PIPELINE_VERSION, __version__, config
+from soundbook.assemble.m4b import metadata_digest
 from soundbook.config import (
     AudioPolicy,
     Policies,
@@ -65,8 +66,21 @@ def _fail(message: str, code: int) -> None:
     raise SystemExit(code)
 
 
+def _format_duration(seconds: float) -> str:
+    """``1h02m`` / ``3m40s`` / ``45s`` for progress ETAs."""
+
+    total = max(0, int(round(seconds)))
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    if minutes:
+        return f"{minutes}m{secs:02d}s"
+    return f"{secs}s"
+
+
 def _artifact_is_fresh(artifact, sig: str, policies: Policies,
-                       cover_sha256: str | None) -> bool:
+                       cover_sha256: str | None, *, metadata_sig: str | None = None) -> bool:
     """True when the existing M4B was built with exactly these options."""
 
     if artifact is None:
@@ -86,6 +100,7 @@ def _artifact_is_fresh(artifact, sig: str, policies: Policies,
         and opts.get("loudnorm_tp") == audio.loudnorm_tp
         and opts.get("loudnorm_lra") == audio.loudnorm_lra
         and opts.get("cover_sha256") == cover_sha256
+        and (metadata_sig is None or opts.get("metadata_digest") == metadata_sig)
     )
 
 
@@ -198,6 +213,10 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
         "path": info.path,
         "title": info.title,
         "language": info.language,
+        "author": info.author,
+        "publisher": info.publisher,
+        "date": info.date,
+        "description": info.description,
         "n_spine": info.n_spine,
         "n_toc": info.n_toc,
         "strategy": prepared.strategy,
@@ -229,6 +248,9 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
     click.echo(f"{info.title}  ({info.language or 'unknown language'})")
     click.echo(f"  book_id     {info.book_id[:16]}…")
     click.echo(f"  spine       {info.n_spine} documents, {info.n_toc} toc entries")
+    if info.author or info.publisher or info.date:
+        bits = [b for b in (info.author, info.publisher, info.date) if b]
+        click.echo(f"  metadata    {' · '.join(bits)}")
     click.echo(f"  strategy    {prepared.strategy}")
     click.echo(f"  chapters    {len(chapters)} ({skippable} skippable), "
                f"{payload['total_chars']} chars")
@@ -263,11 +285,16 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
 
 @cli.command()
 @click.argument("book", required=False, type=click.Path(dir_okay=False))
-def status(book: str | None) -> None:
+@click.option("--json", "as_json", is_flag=True, help="machine-readable output")
+def status(book: str | None, as_json: bool) -> None:
     """Show the state of one book, or of the whole library."""
 
     config.ensure_dirs()
     db = connect(config.db_path())
+    if as_json:
+        click.echo(json.dumps(_status_payload(db, book), ensure_ascii=False, indent=2))
+        db.close()
+        return
     if book:
         from soundbook.util.hashing import sha256_file
 
@@ -312,6 +339,55 @@ def status(book: str | None) -> None:
         done = counts.get("done", 0)
         click.echo(f"{row['book_id'][:12]}  {row['status']:<8} {done}/{total:<6} "
                    f"{row['n_chapters']:>4} ch  {row['title'][:40]}")
+
+
+def _status_payload(db, book: str | None) -> dict:
+    """Structured status, shared by ``status --json`` and future callers."""
+
+    def one(row) -> dict:
+        book_id = row["book_id"]
+        counts = segment_counts(db, book_id)
+        artifact = get_artifact(db, book_id)
+        chapters = get_chapters(db, book_id)
+        chars = sum(c["char_count"] for c in chapters)
+        payload: dict = {
+            "book_id": book_id,
+            "title": row["title"],
+            "status": row["status"],
+            "strategy": row["strategy"],
+            "n_chapters": row["n_chapters"],
+            "chars": chars,
+            "segments": dict(sorted(counts.items())),
+            "segments_total": sum(counts.values()),
+            "output": None,
+            "failed": [
+                {"chapter_idx": seg["chapter_idx"], "seg_idx": seg["seg_idx"],
+                 "error": seg["error"]}
+                for seg in failed_segments(db, book_id)
+            ],
+        }
+        if artifact is not None:
+            payload["output"] = {
+                "path": artifact["output_path"],
+                "duration_ms": artifact["duration_ms"],
+                "chapter_count": artifact["chapter_count"],
+                "created_at": artifact["created_at"],
+            }
+        return payload
+
+    if book:
+        from soundbook.util.hashing import sha256_file
+
+        try:
+            book_id = sha256_file(Path(book).expanduser())
+        except OSError as exc:
+            _fail(f"cannot read {book}: {exc}", EXIT_ERROR)
+        row = db.execute("SELECT * FROM books WHERE book_id=?", (book_id,)).fetchone()
+        if row is None:
+            _fail(f"not in the database yet: {book}", EXIT_ERROR)
+        return one(row)
+    rows = db.execute("SELECT * FROM books ORDER BY updated_at DESC").fetchall()
+    return {"books": [one(row) for row in rows]}
 
 
 # --------------------------------------------------------------------------
@@ -581,9 +657,19 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
         if reset:
             click.echo(f"cache: {reset} segment(s) lost their audio, resynthesizing")
 
+        started = time.monotonic()
+
         def progress(done: int, total: int) -> None:
             if done == total or done % 25 == 0:
-                click.echo(f"  synth {done}/{total}", err=True)
+                elapsed = time.monotonic() - started
+                line = f"  synth {done}/{total}"
+                if done and elapsed > 0:
+                    rate = done / elapsed
+                    line += f"  {rate:.1f} seg/s"
+                    if done < total:
+                        remaining = (total - done) / rate
+                        line += f"  eta {_format_duration(remaining)}"
+                click.echo(line, err=True)
 
         report = synthesize(
             db, book_id,
@@ -632,10 +718,16 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                       f"pass --overwrite to replace it", EXIT_ERROR)
         artifact = get_artifact(db, book_id)
         sig = content_signature(db, book_id)
+        metadata_sig = metadata_digest(
+            title=prepared.book.info.title, author=prepared.book.info.author,
+            publisher=prepared.book.info.publisher, date=prepared.book.info.date,
+            description=prepared.book.info.description, language=policies.audio.language,
+        )
         if (artifact is not None and Path(artifact["output_path"]) == output
                 and output.is_file()
                 and _artifact_is_fresh(artifact, sig, policies,
-                                       prepared.book.info.cover_sha256)):
+                                       prepared.book.info.cover_sha256,
+                                       metadata_sig=metadata_sig)):
             click.echo(f"up to date: {output}")
         else:
             # Two processes may target the same output for different books;

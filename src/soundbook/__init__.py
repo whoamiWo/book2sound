@@ -1,6 +1,6 @@
 """Version and public identity of the package."""
 
-__version__ = "0.3.3"
+__version__ = "0.4.0"
 
 #: Bumped whenever parsing/cleaning/chapter-selection/segmentation semantics change.
 PIPELINE_VERSION = "0.3.1"

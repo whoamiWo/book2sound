@@ -55,6 +55,9 @@
 
 ## 封装侧
 
+- EPUB 的作者、出版社、出版日期和描述会尝试写入 M4B 元数据；`artist` 优先取 `dc:creator` 的
+  `role=aut`，日期规范化为 `YYYY-MM-DD`。ffmpeg 的 `ipod` muxer 不支持 publisher atom，
+  所以部分播放器不会展示出版社；旧 artifact 首次重跑会因元数据指纹新增而重新封装，但不重做 TTS。
 - loudnorm 两遍法在静音或测量不可用时降级为"loudnorm 关闭 + 警告"，不会产出坏文件。
 - 章节时间轴只累加整数采样数，最后换算毫秒；段 FLAC 固定 24 kHz mono，时间轴与静音文件
   一律按 24 kHz 计算，`AudioPolicy.sample_rate` 只负责成品 M4B 的最终重采样

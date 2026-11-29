@@ -15,6 +15,10 @@ class BookInfo:
     path: str
     title: str
     language: str | None
+    author: str | None
+    publisher: str | None
+    date: str | None
+    description: str | None
     n_spine: int
     n_toc: int
     obfuscated_fonts: tuple[str, ...] = ()

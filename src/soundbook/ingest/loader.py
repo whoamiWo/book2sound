@@ -187,6 +187,10 @@ def load_book(path: str | Path) -> ParsedBook:
         metadata = book.metadata
         title = (metadata.title or "").strip() or book_path.stem
         language = (metadata.language or "").strip() or None
+        author = _join_creators(metadata.creators)
+        publisher = (metadata.publisher or "").strip() or None
+        date = _clean_date(metadata.date)
+        description = " ".join((metadata.description or "").split()) or None
 
         cover_sha: str | None = None
         cover_bytes: bytes | None = None
@@ -208,6 +212,10 @@ def load_book(path: str | Path) -> ParsedBook:
             path=str(book_path.resolve()),
             title=title,
             language=language,
+            author=author,
+            publisher=publisher,
+            date=date,
+            description=description,
             n_spine=len(documents),
             n_toc=len(book.toc),
             obfuscated_fonts=tuple(book.obfuscated_fonts),
@@ -226,3 +234,26 @@ def load_book(path: str | Path) -> ParsedBook:
 
 def book_id_from_path(path: str | Path) -> str:
     return sha256_file(os.fspath(path))
+
+
+def _join_creators(creators) -> str | None:
+    """Human-readable author line: role=aut first, then other contributors.
+
+    Calibre/Epubor add vendor entries as ``role='contributor'``; an EPUB that
+    only has those still gets a creator line, but real authors win.
+    """
+
+    names = [(c.name or "").strip() for c in creators or ()]
+    roles = [(c.role or "").strip().lower() for c in creators or ()]
+    authors = [n for n, r in zip(names, roles, strict=False) if n and r == "aut"]
+    chosen = authors or [n for n in names if n]
+    return ", ".join(chosen) if chosen else None
+
+
+def _clean_date(value: str | None) -> str | None:
+    """ISO-8601 date (`YYYY-MM-DD`) for the MP4 `date` atom, or None."""
+
+    text = (value or "").strip()
+    if len(text) < 10 or not text[:4].isdigit():
+        return None
+    return text[:10]

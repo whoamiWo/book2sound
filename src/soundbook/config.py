@@ -172,6 +172,8 @@ def artifact_fingerprint(
     cover_sha256: str | None,
     silence_ms: tuple[int, ...],
     n_samples: list[int],
+    metadata_digest: str | None = None,
+    aac_profile: str = "aac_low",
 ) -> str:
     """Everything that decides the bytes of the finished M4B (plan §3.5)."""
 
@@ -184,10 +186,12 @@ def artifact_fingerprint(
             "channels": audio.channels,
             "language": audio.language,
             "faststart": audio.faststart,
+            "aac_profile": aac_profile,
             "loudnorm": loudnorm_params,
             "cover_sha256": cover_sha256,
             "silence_ms": list(silence_ms),
             "n_samples": n_samples,
+            "metadata_digest": metadata_digest,
         }
     )
 

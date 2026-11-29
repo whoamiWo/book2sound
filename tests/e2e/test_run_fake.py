@@ -103,6 +103,20 @@ def test_inspect_json(book_path, home):
     assert payload["strategy"] == "nav"
     assert payload["n_chapters"] == 5
     assert payload["n_segments"] > 5
+    assert len(payload["text_fingerprint"]) == 64
+
+
+def test_status_json(book_path, home):
+    import json
+
+    inspected = _invoke(["inspect", str(book_path)], home)
+    assert inspected.exit_code == 0, inspected.output
+    result = _invoke(["status", str(book_path), "--json"], home)
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["status"] == "ready"
+    assert payload["segments_total"] == 0
+    assert payload["failed"] == []
 
 
 def test_doctor_never_fails_on_missing_inputs(home):

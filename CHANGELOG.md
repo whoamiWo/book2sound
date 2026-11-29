@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 cleaning, chapter-selection or segmentation semantics change, because it is part of the cache key
 (see ADR-007).
 
+## [0.4.0] - 2026-11-29
+
+Metadata and observability release. Chaptering, cleaning and segmentation semantics are unchanged;
+`PIPELINE_VERSION` remains `0.3.1`.
+
+### Added
+
+- EPUB metadata is carried into the M4B: author (`artist`), title/album, publication date, publisher,
+  description/comment, `genre=Audiobook`, and single-track audiobook hints (`track`, `disc`,
+  `compilation`). Metadata is included in artifact freshness, so an older artifact is rebuilt once.
+- `status --json` provides structured book state, segment counts, artifact information and failures.
+- Synthesis progress lines now include segment rate and ETA.
+- `inspect --json` exposes author, publisher, date, description and `text_fingerprint`.
+
+### Verified
+
+- EPUB metadata loader, ffmetadata escaping, JSON status, metadata freshness and real corpus M4B tags
+  are covered by regression tests.
+
 ## [0.3.3] - 2026-11-29
 
 Maintenance release: output-file safety, cache/scratch GC, schema versioning, plus debt cleanup.

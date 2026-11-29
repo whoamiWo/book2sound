@@ -7,6 +7,7 @@ without ffmpeg or an audio file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -35,6 +36,7 @@ def build_ffmpeg_argv(
     cover: str | None = None,
     loudnorm_params: dict[str, float] | None = None,
     title: str | None = None,
+    audiobook_tags: bool = True,
 ) -> list[str]:
     """Compose the single ffmpeg invocation that writes the finished M4B."""
 
@@ -77,6 +79,11 @@ def build_ffmpeg_argv(
         argv += ["-map_metadata", str(meta_index)]
     elif title:
         argv += ["-metadata", f"title={title}"]
+    if audiobook_tags:
+        # Player-facing hints: one long track on a single disc, flagged as an
+        # audiobook so players group it with spoken content, not music.
+        argv += ["-metadata", "track=1/1", "-metadata", "disc=1/1",
+                 "-metadata", "compilation=1"]
     argv += ["-metadata:s:a:0", f"language={audio.language}"]
     if audio.faststart:
         argv += ["-movflags", "+faststart"]
@@ -96,7 +103,8 @@ class AssembleResult:
 
 def _timeline_fingerprint(db: sqlite3.Connection, book_id: str, audio: AudioPolicy,
                           params: dict[str, float] | None, cover_sha: str | None,
-                          timeline: Timeline) -> str:
+                          timeline: Timeline,
+                          metadata_digest: str | None = None) -> str:
     keys = [row["audio_key"] for row in done_segments(db, book_id)]
     silences = tuple(e.n_samples for e in timeline.entries if e.kind == "silence")
     samples = [e.n_samples for e in timeline.entries]
@@ -107,7 +115,19 @@ def _timeline_fingerprint(db: sqlite3.Connection, book_id: str, audio: AudioPoli
         cover_sha256=cover_sha,
         silence_ms=silences,
         n_samples=samples,
+        metadata_digest=metadata_digest,
+        aac_profile=audio.aac_profile,
     )
+
+
+def metadata_digest(*, title: str, author: str | None, publisher: str | None,
+                    date: str | None, description: str | None,
+                    language: str) -> str:
+    """Hash of the tag payload, so a metadata edit forces a rebuild."""
+
+    payload = "\x00".join(x or "" for x in (
+        title, author, publisher, date, description, language))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def assemble_m4b(
@@ -120,6 +140,10 @@ def assemble_m4b(
     audio: AudioPolicy,
     cover_path: str | Path | None,
     cover_sha256: str | None,
+    author: str | None = None,
+    publisher: str | None = None,
+    date: str | None = None,
+    description: str | None = None,
     allow_loudnorm: bool = True,
 ) -> AssembleResult:
     work = Path(work_dir)
@@ -135,8 +159,12 @@ def assemble_m4b(
     concat_path = work / "concat.txt"
     ffmeta_path = work / "chapters.ffmeta"
     atomic_write_text(concat_path, build_concat_list(timeline.entries))
-    atomic_write_text(ffmeta_path, build_ffmeta(timeline.spans, title=title,
-                                                language=audio.language))
+    atomic_write_text(
+        ffmeta_path,
+        build_ffmeta(timeline.spans, title=title, artist=author or "epub2m4b",
+                     language=audio.language, album=title, date=date,
+                     publisher=publisher, comment=description),
+    )
 
     warnings: list[str] = []
     params: dict[str, float] | None = None
@@ -181,7 +209,11 @@ def assemble_m4b(
         problems = [f"could not verify chapter timeline: {exc}"]
     warnings.extend(problems)
 
-    fingerprint = _timeline_fingerprint(db, book_id, audio, params, cover_sha256, timeline)
+    fingerprint = _timeline_fingerprint(
+        db, book_id, audio, params, cover_sha256, timeline,
+        metadata_digest(title=title, author=author, publisher=publisher, date=date,
+                        description=description, language=audio.language),
+    )
     return AssembleResult(
         path=str(out),
         duration_ms=timeline.total_ms,

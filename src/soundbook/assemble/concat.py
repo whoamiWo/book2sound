@@ -102,13 +102,24 @@ def build_concat_list(entries: list[TimelineEntry]) -> str:
 
 
 def build_ffmeta(spans: list[ChapterSpan], *, title: str, artist: str = "epub2m4b",
-                 language: str = "zho") -> str:
+                 language: str = "zho", album: str | None = None,
+                 date: str | None = None, publisher: str | None = None,
+                 genre: str = "Audiobook", comment: str | None = None) -> str:
     def esc(value: str) -> str:
         return (value.replace("\\", "\\\\").replace("\n", "\\n")
                 .replace("=", "\\=").replace(";", "\\;").replace("#", "\\#"))
 
     lines = [";FFMETADATA1", f"title={esc(title)}", f"artist={esc(artist)}",
-             f"album={esc(title)}", f"language={language}"]
+             f"album={esc(album or title)}"]
+    if genre:
+        lines.append(f"genre={esc(genre)}")
+    if date:
+        lines.append(f"date={esc(date)}")
+    if publisher:
+        lines.append(f"publisher={esc(publisher)}")
+    if comment:
+        lines.append(f"comment={esc(comment)}")
+    lines.append(f"language={language}")
     for span in spans:
         lines += [
             "[CHAPTER]",

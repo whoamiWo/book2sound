@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from soundbook.assemble.concat import build_ffmeta
 from soundbook.assemble.m4b import build_ffmpeg_argv
 from soundbook.config import AudioPolicy
 
@@ -76,6 +77,26 @@ def test_title_metadata_when_no_ffmeta():
     assert "title=我的书" in argv
 
 
+def test_audiobook_tags_are_written():
+    argv = _argv()
+    joined = " ".join(argv)
+    assert "track=1/1" in joined
+    assert "disc=1/1" in joined
+    assert "compilation=1" in joined
+
+
 @pytest.mark.parametrize("bad", ["out.m4b", "a b.m4b"])
 def test_output_always_last_argument(bad):
     assert _argv(output=bad)[-1] == bad
+
+
+def test_ffmeta_includes_book_metadata_and_escapes_values():
+    text = build_ffmeta([], title="书=名", artist="作者", language="zho",
+                        album="专辑", date="2020-01-02", publisher="出版社",
+                        comment="备注;内容")
+    assert "title=书\\=名" in text
+    assert "artist=作者" in text
+    assert "album=专辑" in text
+    assert "date=2020-01-02" in text
+    assert "publisher=出版社" in text
+    assert "comment=备注\\;内容" in text
