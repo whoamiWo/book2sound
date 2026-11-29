@@ -60,3 +60,13 @@ def test_filter_includes_measured_values():
     assert "measured_TP=-2.97" in text
     assert "linear=true" in text
     assert text.endswith("aresample=24000:first_pts=0")
+
+
+def test_filter_resamples_to_the_policy_sample_rate():
+    text = loudnorm_filter(PARAMS, AudioPolicy(sample_rate=48_000))
+    assert text.endswith("aresample=48000:first_pts=0")
+
+
+def test_filter_explicit_rate_overrides_the_policy():
+    text = loudnorm_filter(PARAMS, AudioPolicy(sample_rate=48_000), out_sample_rate=16_000)
+    assert text.endswith("aresample=16000:first_pts=0")

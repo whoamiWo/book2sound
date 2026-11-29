@@ -92,8 +92,9 @@ def cli() -> None:
 # --------------------------------------------------------------------------
 
 
-def _doctor_report() -> tuple[list[str], list[str]]:
+def _doctor_report() -> tuple[list[str], list[str], list[str]]:
     ok: list[str] = []
+    warn: list[str] = []
     bad: list[str] = []
     for tool in ("ffmpeg", "ffprobe"):
         path = shutil.which(tool)
@@ -124,7 +125,10 @@ def _doctor_report() -> tuple[list[str], list[str]]:
         free = shutil.disk_usage(cache).free
         ok.append(f"cache: {cache} ({free / 1e9:.1f} GB free)")
         if free < 512 * 1024 * 1024:
-            bad.append(f"cache: only {free / 1e6:.0f} MB free, need at least 512 MB")
+            # Advisory only: the precise per-book preflight (exit code 5) is
+            # the authority; a small book fits in far less than 512 MB.
+            warn.append(f"cache: only {free / 1e6:.0f} MB free; large books may "
+                        "not fit — the precise disk preflight decides before synthesis")
     except OSError as exc:
         bad.append(f"cache: {cache} unavailable ({exc})")
 
@@ -135,16 +139,18 @@ def _doctor_report() -> tuple[list[str], list[str]]:
         ok.append(f"epubx: {epubx.__version__}")
     except Exception as exc:  # noqa: BLE001
         bad.append(f"epubx: import failed ({exc})")
-    return ok, bad
+    return ok, warn, bad
 
 
 @cli.command()
 def doctor() -> None:
     """Check ffmpeg, writable home and free space. Never writes the database."""
 
-    ok, bad = _doctor_report()
+    ok, warn, bad = _doctor_report()
     for line in ok:
         click.echo(f"  ok   {line}")
+    for line in warn:
+        click.echo(f"  WARN {line}")
     for line in bad:
         click.echo(f"  FAIL {line}", err=True)
     if bad:
@@ -256,7 +262,11 @@ def status(book: str | None) -> None:
     if book:
         from soundbook.util.hashing import sha256_file
 
-        book_id = sha256_file(Path(book).expanduser())
+        try:
+            book_id = sha256_file(Path(book).expanduser())
+        except OSError as exc:
+            _fail(f"cannot read {book}: {exc}", EXIT_ERROR)
+            return
         row = db.execute("SELECT * FROM books WHERE book_id=?", (book_id,)).fetchone()
         if row is None:
             _fail(f"not in the database yet: {book}", EXIT_ERROR)
@@ -314,8 +324,6 @@ def voices(lang_code: str | None, as_json: bool) -> None:
         _fail(f"unknown language code: {lang_code}", EXIT_ERROR)
         return
     if as_json:
-        import json
-
         click.echo(json.dumps(
             {
                 "default_zh_voice": DEFAULT_ZH_VOICE,
@@ -371,11 +379,13 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
     """Synthesize and package a book. Resumable: rerunning does only new work."""
 
     config.ensure_dirs()
-    ok, bad = _doctor_report()
+    ok, warn, bad = _doctor_report()
     if bad:
         for line in bad:
             click.echo(f"FAIL {line}", err=True)
         raise SystemExit(EXIT_ERROR)
+    for line in warn:
+        click.echo(f"WARN {line}", err=True)
     _validate_run_options(rate, jobs, max_retries)
 
     policies = _policies(bitrate, not no_loudnorm, not no_speak_titles)
@@ -457,7 +467,8 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             click.echo("nothing was synthesized; there is no audio to package", err=True)
             raise SystemExit(EXIT_SEGMENTS)
 
-        output = Path(out).expanduser() if out else Path.cwd() / f"{book_path.stem}.m4b"
+        output = (Path(out).expanduser() if out
+                  else Path.cwd() / f"{book_path.stem}.m4b").resolve()
         artifact = get_artifact(db, book_id)
         sig = content_signature(db, book_id)
         if (artifact is not None and Path(artifact["output_path"]) == output

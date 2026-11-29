@@ -52,12 +52,16 @@ SOUNDBOOK_CORPUS=corpus SOUNDBOOK_CORPUS_MIN_F1=0.90 pytest -m corpus -s
 
 - `BYTES_PER_CHAR_FLAC = 5800`：FLAC 段缓存 + 临时 WAV 的保守上限。
 - AAC 成品 ≈ 64 kbps ÷ (≈4.5 字/s) ≈ **1778 字节/字**。
-- 预检：`(待合成字数 × 5800 + 全书字数 × 1778) × 1.3 ≤ 可用空间`，不足退出码 5。
+- 预检分两处（各自对着自己写入的挂载）：缓存侧 `待合成字数 × 5800 × 1.3 ≤ 缓存可用空间`，
+  封装侧 `已完成字数 × 1778 × 1.3 ≤ 输出目录可用空间`，不足退出码 5。
 - 30 万字书：缓存峰值约 1.74 GB，成品约 0.53 GB。
 
 ## 章节时间轴
 
-`assemble/concat.build_timeline` 只累加整数采样数，`round(1000 × Σ/24000)` 在最后一步计算；`verify_output` 用 ffprobe 对照，容差 150 ms。e2e `test_chapter_starts_match_timeline` 断言零漂移。
+段 FLAC 固定 24 kHz；`assemble/concat.build_timeline` 只累加整数采样数，
+`round(1000 × Σ/24000)` 在最后一步计算，静音文件同样按 24 kHz 生成；
+`AudioPolicy.sample_rate` 只决定成品 M4B 的重采样（`-ar` / loudnorm `aresample`）。
+`verify_output` 用 ffprobe 对照，容差 150 ms。e2e `test_chapter_starts_match_timeline` 断言零漂移。
 
 ## 重复运行
 

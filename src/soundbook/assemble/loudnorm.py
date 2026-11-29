@@ -70,11 +70,14 @@ def measure(concat_list: str | Path, audio: AudioPolicy) -> dict[str, float] | N
 
 
 def loudnorm_filter(params: dict[str, float], audio: AudioPolicy,
-                    *, out_sample_rate: int = 24_000) -> str:
+                    *, out_sample_rate: int | None = None) -> str:
+    # Default to the policy's own rate: hardcoding 24 kHz would silently
+    # resample twice (here, then again via ``-ar``) if the rate ever moves.
+    rate = out_sample_rate if out_sample_rate is not None else audio.sample_rate
     return (
         f"loudnorm=I={audio.loudnorm_i}:TP={audio.loudnorm_tp}:LRA={audio.loudnorm_lra}"
         f":measured_I={params['input_i']}:measured_LRA={params['input_lra']}"
         f":measured_TP={params['input_tp']}:measured_thresh={params['input_thresh']}"
         f":offset={params['target_offset']}:linear=true,"
-        f"aresample={out_sample_rate}:first_pts=0"
+        f"aresample={rate}:first_pts=0"
     )

@@ -8,6 +8,41 @@ All notable changes to this project are documented here. The format follows
 cleaning, chapter-selection or segmentation semantics change, because it is part of the cache key
 (see ADR-007).
 
+## [0.3.2] - 2026-11-28
+
+Audit follow-up (see ADR-025): concurrency isolation for packaging, plus three small fixes.
+No parsing/cleaning/chaptering/segmentation semantics changed, so `PIPELINE_VERSION` stays
+at `0.3.1`; block indices and corpus boundaries are untouched.
+
+### Fixed
+
+- Scratch files used while packaging (`concat.txt`, `chapters.ffmeta`, `cover.*`) now live in a
+  per-book directory `work/<book_id>/` instead of the shared `work/`. The book lock only
+  serialises runs on the *same* book, so two concurrent runs on different books could overwrite
+  each other's concat list and cross-package the wrong audio, ffmetadata or cover.
+- `loudnorm_filter` now defaults its `aresample` to `AudioPolicy.sample_rate` instead of the
+  hardcoded 24000; a non-default sample rate would previously have been resampled twice.
+- The chapter timeline and the generated silence FLACs are always computed at the segment rate
+  (24 kHz) instead of `AudioPolicy.sample_rate`. A non-default output sample rate previously
+  mixed 48 kHz silence files with 24 kHz segment files in the concat list (ffmpeg rejects this)
+  and mis-computed every chapter START/END. `audio.sample_rate` now only resamples the finished
+  M4B, which is what `-ar`/`aresample` already did.
+- `status <book.epub>` on a missing/unreadable file exits 1 with `cannot read …` instead of the
+  catch-all "unexpected error".
+- The artifact freshness check compares *resolved* output paths: rerunning with a relative `-o`
+  from a different working directory no longer rebuilds an up-to-date M4B, and the stored
+  `output_path` is always absolute.
+
+### Changed
+
+- The disk preflight is split per filesystem and covers packaging: synthesis checks only the
+  FLAC estimate against the cache mount, and `build_artifact` checks the AAC estimate against
+  the *output* directory (a fully cached run previously had no space check at all and would die
+  inside ffmpeg with exit 1 instead of exit 5). `doctor`'s sub-512 MB free space finding is now
+  an advisory WARN instead of a hard FAIL, so small books on small disks are not vetoed by a
+  coarse threshold; the precise preflight remains the authority (exit code 5).
+- Removed a duplicate local `import json` in `voices --json`.
+
 ## [0.3.1] - 2026-11-28
 
 Robustness audit and hardening release (see ADR-024). One chaptering output change, so

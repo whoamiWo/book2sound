@@ -182,10 +182,10 @@ def synthesize(
         return report
 
     chars_pending = sum(len(r["text"]) for r in rows)
-    chars_total = db.execute(
-        "SELECT COALESCE(SUM(LENGTH(text)),0) AS n FROM segments WHERE book_id=?",
-        (book_id,)).fetchone()["n"]
-    check_space(cache_dir(), chars_pending, chars_total)
+    # Only the FLAC cache lives on this filesystem; the finished M4B estimate is
+    # checked against the *output* directory in build_artifact, because output
+    # is often on a different mount than the cache.
+    check_space(cache_dir(), chars_pending, 0)
 
     local = threading.local()
 
@@ -287,13 +287,24 @@ def build_artifact(
     output: str | Path,
     allow_loudnorm: bool,
 ) -> AssembleResult:
-    cover = write_cover(book, work_dir())
+    # Per-book scratch dir: the book lock only serialises runs on the *same*
+    # book, and fixed names like ``concat.txt``/``cover.jpg`` in a shared
+    # ``work/`` would be clobbered by a concurrent run on a different book.
+    work = work_dir() / book.info.book_id
+    # Packaging writes the finished M4B next to ``output``; that mount may be
+    # different from the cache mount, and a fully cached run never reaches the
+    # synthesis preflight, so estimate against the output directory here.
+    chars_done = db.execute(
+        "SELECT COALESCE(SUM(LENGTH(text)),0) AS n FROM segments "
+        "WHERE book_id=? AND status='done'", (book.info.book_id,)).fetchone()["n"]
+    check_space(Path(output).parent, 0, chars_done)
+    cover = write_cover(book, work)
     result = assemble_m4b(
         db,
         book.info.book_id,
         title=book.info.title,
         output=output,
-        work_dir=work_dir(),
+        work_dir=work,
         audio=policies.audio,
         cover_path=cover[0] if cover else None,
         cover_sha256=cover[1] if cover else None,

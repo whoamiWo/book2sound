@@ -197,3 +197,38 @@ v5 计划 §3.9 把 spike 3 降级为安装检查：`soundfile` 不可用则段�
 - **成品自校验**：`assemble_m4b` 写完 M4B 后即跑 `verify_output`（ffprobe，150 ms 容差），
   偏差进入 `AssembleResult.warnings` 由 CLI 打印，而不是只在测试里校验（接受表 §5 的运行期落地）。
   非 JPEG/PNG 封面（webp/gif/bmp）转码为 MJPEG 再作 attached_pic，避免 mp4 muxer 直接失败。
+
+## ADR-025 打包工作区按书隔离；采样率、磁盘预检与路径规范化
+
+2026-11-28。0.3.1 审计的后续发现：打包阶段的临时文件仍写在全局 `work/` 下，是与“书级锁”自相矛盾的遗漏。
+
+- **按书隔离**：`pipeline.build_artifact` 现在把 `write_cover` 与 `assemble_m4b` 的工作目录设为
+  `work/<book_id>/`。书级锁只保证同一本书不被并发处理，不同书可同时运行；`concat.txt`、
+  `chapters.ffmeta`、`cover.<ext>` 都是固定名，共享目录下两个进程会互相覆盖，导致封装的
+  章节列表/元数据/封面来自另一本书。静音 FLAC 也随之按书存放（每本只有 2–3 个小文件，
+  复用收益低于隔离价值）。旧的 `work/concat.txt` 等残留文件不再被读取或写入。
+- **采样率来源唯一**：`loudnorm_filter` 的 `aresample` 默认取 `AudioPolicy.sample_rate`，
+  不再硬编码 24000。默认值当前仍为 24000，因此输出不变；但 `-ar` 与滤镜不会再出现
+  “先降到 24k、再升到策略采样率”的双重重采样。
+- **路径规范化**：`run` 在写 artifacts 表前对输出路径做 `expanduser().resolve()`，新鲜度比较
+  两侧都是绝对路径。相对 `-o` 在不同 cwd 下重跑不再无谓重打包，`status` 展示的
+  `output_path` 也不再依赖当时的 cwd。
+- **错误信息**：`status <path>` 读不到文件（不存在/权限）时以退出码 1 报 `cannot read …`，
+  不再落进 `main()` 的兜底 “unexpected error”。
+- **磁盘预检按文件系统分开并覆盖封装阶段**：`synthesize` 只对缓存挂载检查 FLAC 估算
+  （`chars_pending × 5800 × 1.3`）；`build_artifact` 对**输出目录**检查 AAC 估算
+  （`已完成字数 × 1778 × 1.3`）。原先两处都对着 cache 挂载检查，且全缓存命中的重跑
+  会跳过 `synthesize` 预检，输出盘写满时死在 ffmpeg 里、退出码是 1 而不是约定的 5。
+  `doctor` 的 < 512 MB 报告随之降级为 WARN（`doctor` 打印、不退出；`run` 继续），
+  避免小书被粗略阈值一票否决——精确预检仍是权威。
+- **时间轴永远按段采样率计**：段 FLAC 固定 24 kHz（`util.audio.SAMPLE_RATE`），
+  `build_timeline` 与静音文件必须用该采样率；`AudioPolicy.sample_rate` 只用于成品
+  `-ar` 与 loudnorm `aresample`。原先把策略采样率传进时间轴：≠24000 时毫秒全错，
+  且静音文件与段文件采样率混用会让 concat 失败。`Timeline.sample_rate` 语义
+  （“它所计数的采样的采样率”）不变。
+- **版本**：不改解析/清洗/分章/分段语义，`PIPELINE_VERSION` 保持 `0.3.1`；包版本升 `0.3.2`。
+  回归测试：`test_work_files_are_per_book`、`test_relative_output_rerun_from_another_cwd_is_up_to_date`、
+  `test_status_on_missing_file_exits_1_with_a_message`、`test_filter_resamples_to_the_policy_sample_rate`、
+  `test_doctor_low_space_is_advisory`、`test_small_book_runs_with_modest_free_space`、
+  `test_packaging_space_check_uses_the_output_filesystem`、
+  `test_non_default_output_sample_rate_keeps_the_timeline_accurate`。

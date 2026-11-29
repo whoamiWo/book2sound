@@ -124,7 +124,11 @@ def assemble_m4b(
 ) -> AssembleResult:
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
-    timeline = build_timeline(db, book_id, str(work), sample_rate=audio.sample_rate)
+    # Segment FLACs are always 24 kHz mono (util.audio.SAMPLE_RATE); the timeline
+    # must count *those* samples. ``audio.sample_rate`` only resamples the
+    # finished M4B (``-ar`` / loudnorm aresample), never the timeline or the
+    # generated silence files.
+    timeline = build_timeline(db, book_id, str(work))
     if not timeline.entries:
         raise RuntimeError("nothing to assemble: no done segments")
 

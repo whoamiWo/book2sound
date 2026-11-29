@@ -193,3 +193,159 @@ def test_loudnorm_on_silence_is_skipped_with_warning(book_path, home):
     assert result.loudnorm_used is False
     assert any("silent" in w for w in result.warnings)
     db.close()
+
+
+@need_ffmpeg
+def test_work_files_are_per_book(book_path, home):
+    """Concurrent runs on different books must not share concat/ffmeta/cover."""
+
+    from helpers import Chapter, make_epub
+
+    from soundbook.util.hashing import sha256_file
+
+    other = make_epub(
+        home / "other.epub",
+        [Chapter(title=f"另一本第{i + 1}章", paragraphs=[f"这是另一本书的第{i + 1}段正文。"])
+         for i in range(3)],
+    )
+    for path in (book_path, other):
+        result = _invoke(
+            ["run", str(path), "--tts", "fake", "-o", str(home / f"{path.stem}.m4b")],
+            home)
+        assert result.exit_code == 0, result.output
+
+    work = home / "home" / "work"
+    assert not (work / "concat.txt").exists()
+    first = work / sha256_file(book_path) / "concat.txt"
+    second = work / sha256_file(other) / "concat.txt"
+    assert first.is_file() and second.is_file()
+    assert first.read_text() != second.read_text()
+
+
+@need_ffmpeg
+def test_relative_output_rerun_from_another_cwd_is_up_to_date(book_path, home, monkeypatch):
+    """The artifact path is stored resolved, so cwd changes do not force a rebuild."""
+
+    first_dir = home / "first"
+    second_dir = home / "second"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    out = first_dir / "rel.m4b"
+
+    monkeypatch.chdir(first_dir)
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", "rel.m4b"], home)
+    assert first.exit_code == 0, first.output
+    assert "wrote" in first.output
+
+    monkeypatch.chdir(second_dir)
+    again = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert again.exit_code == 0, again.output
+    assert "up to date" in again.output
+
+
+def test_status_on_missing_file_exits_1_with_a_message(home):
+    result = _invoke(["status", str(home / "nope.epub")], home)
+    assert result.exit_code == 1, result.output
+    assert "cannot read" in result.output
+
+
+def test_doctor_low_space_is_advisory(home, monkeypatch):
+    """Small free space must warn, not fail doctor: the preflight is authoritative."""
+
+    import shutil as _shutil
+    from types import SimpleNamespace
+
+    real = _shutil.disk_usage
+
+    def tiny(path):
+        usage = real(path)
+        return SimpleNamespace(total=usage.total, used=usage.used, free=100 * 1024 * 1024)
+
+    monkeypatch.setattr("shutil.disk_usage", tiny)
+    result = _invoke(["doctor"], home)
+    assert result.exit_code == 0, result.output
+    assert "WARN" in result.output and "MB free" in result.output
+    assert "FAIL" not in result.output
+
+
+@need_ffmpeg
+def test_small_book_runs_with_modest_free_space(book_path, home, monkeypatch):
+    """A 100 MB disk satisfies this book; doctor must not veto it at 512 MB."""
+
+    import shutil as _shutil
+    from types import SimpleNamespace
+
+    real = _shutil.disk_usage
+
+    def tiny(path):
+        usage = real(path)
+        return SimpleNamespace(total=usage.total, used=usage.used, free=100 * 1024 * 1024)
+
+    monkeypatch.setattr("shutil.disk_usage", tiny)
+    out = home / "small.m4b"
+    result = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert result.exit_code == 0, result.output
+    assert out.is_file()
+    assert "WARN" in result.output
+
+
+@need_ffmpeg
+def test_packaging_space_check_uses_the_output_filesystem(book_path, home, monkeypatch):
+    """A cached run still needs output space; running out must exit 5, not 1."""
+
+    from types import SimpleNamespace
+
+    out = home / "cached.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+
+    monkeypatch.setattr("shutil.disk_usage",
+                        lambda path: SimpleNamespace(total=0, used=0, free=0))
+    second = _invoke(
+        ["run", str(book_path), "--tts", "fake", "-o", str(home / "other.m4b")], home)
+    assert second.exit_code == 5, second.output
+    assert "disk space" in second.output
+
+
+@need_ffmpeg
+def test_non_default_output_sample_rate_keeps_the_timeline_accurate(book_path, home):
+    """Segments stay 24 kHz; only the finished M4B is resampled (ADR-025)."""
+
+    from dataclasses import replace
+
+    from soundbook import config
+    from soundbook.assemble.concat import build_timeline
+    from soundbook.assemble.m4b import verify_output
+    from soundbook.config import AudioPolicy, Policies
+    from soundbook.db import connect
+    from soundbook.pipeline import build_artifact, prepare, synthesize
+    from soundbook.tts.base import synth_fingerprint_for
+    from soundbook.tts.fake import FakeBackend
+    from soundbook.util.audio import ffprobe_duration_ms
+
+    config.ensure_dirs()
+    policies = replace(Policies(), audio=AudioPolicy(sample_rate=48_000))
+    tts = FakeBackend()
+    fp = synth_fingerprint_for(tts.info(), tts.config)
+    db = connect(config.db_path())
+    try:
+        prepared = prepare(db, book_path, policies, write_segments=True, synth_fp=fp)
+        assert synthesize(db, prepared.book.info.book_id,
+                          backend_factory=FakeBackend, synth_fp=fp).failed == []
+        out = home / "resampled.m4b"
+        build_artifact(db, prepared.book, policies=policies, output=out,
+                       allow_loudnorm=False)
+        timeline = build_timeline(db, prepared.book.info.book_id,
+                                  str(workdir_for(home)))
+    finally:
+        db.close()
+
+    assert timeline.sample_rate == 24_000
+    assert verify_output(out, timeline.spans) == []
+    assert abs(ffprobe_duration_ms(out) - timeline.total_ms) < 150
+
+
+def workdir_for(home):
+    path = home / "home" / "work"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
