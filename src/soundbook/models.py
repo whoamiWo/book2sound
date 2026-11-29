@@ -17,7 +17,6 @@ class BookInfo:
     language: str | None
     n_spine: int
     n_toc: int
-    unsupported: str | None = None
     obfuscated_fonts: tuple[str, ...] = ()
     cover_sha256: str | None = None
 

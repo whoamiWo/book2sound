@@ -210,7 +210,6 @@ def load_book(path: str | Path) -> ParsedBook:
             language=language,
             n_spine=len(documents),
             n_toc=len(book.toc),
-            unsupported=None,
             obfuscated_fonts=tuple(book.obfuscated_fonts),
             cover_sha256=cover_sha,
         )

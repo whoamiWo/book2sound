@@ -45,6 +45,11 @@
 - 段缓存键 = `sha256(text + NUL + synth_fingerprint)`；`synth_fingerprint` 包含 backend / model_id / model_version / voice / rate / sample_rate / AUDIO_FORMAT_VERSION。
 - 已存在的缓存 FLAC 直接复用，所以"换 voice 再换回来"是零合成；但上一次运行覆盖过输出文件时会重新封装一次。
 - 段文件丢失或采样数不符 → 该段自动回到 `pending`。
+- `cache size` 查看缓存占用；`cache verify [--prune]` 检查/删除损坏 FLAC；`cache prune --unused`
+  清理当前数据库不再引用的段文件；`--older-than DAYS` 按修改时间清理，支持 `--dry-run`。
+  缓存是内容寻址的，多个 `SOUNDBOOK_HOME` 共用缓存时不要使用 `--unused`。
+- `work/<book_id>/` 是每本书的封装临时目录，成功后自动删除；启动 `run` 时也会清理旧版本
+  留在共享 `work/` 根目录的临时文件。
 - 书级锁 = `SOUNDBOOK_HOME/locks/<book_id>.lock`，在写库前非阻塞获取；两个进程同时跑同一本书时第二个以退出码 1 明确报错。
 - 中断（SIGKILL）后已 `done` 的段不会丢；运行中的段在下次 `run` 时重做。
 
@@ -61,6 +66,9 @@
   不足 → 退出码 5。全缓存命中的重跑只走封装侧检查。
 - `doctor` 的低空间（< 512 MB）只打印 WARN；真正的判定权在 per-book 精确预检，避免小书被
   粗略阈值误伤。
+- 输出文件按规范化绝对路径加锁；不同书籍若尝试覆盖同一已有 artifact 会被拒绝，需显式
+  `--overwrite`。同一 EPUB 修改后重新运行属于正常流程，会允许替换旧 artifact。
+- 数据库使用 SQLite `PRAGMA user_version` 管理 schema 迁移；连接旧版本数据库时自动执行已注册迁移。
 - 本实现不处理"同一本书多版本输出"的并发写，仅依赖输出文件的原子 rename。
 
 ## 明确的非目标（v0）

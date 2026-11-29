@@ -201,7 +201,7 @@ def test_work_files_are_per_book(book_path, home):
 
     from helpers import Chapter, make_epub
 
-    from soundbook.util.hashing import sha256_file
+    from soundbook.assemble.m4b import probe_chapters
 
     other = make_epub(
         home / "other.epub",
@@ -214,12 +214,18 @@ def test_work_files_are_per_book(book_path, home):
             home)
         assert result.exit_code == 0, result.output
 
+    # No legacy shared work files, and per-book scratch dirs are cleaned up.
     work = home / "home" / "work"
     assert not (work / "concat.txt").exists()
-    first = work / sha256_file(book_path) / "concat.txt"
-    second = work / sha256_file(other) / "concat.txt"
-    assert first.is_file() and second.is_file()
-    assert first.read_text() != second.read_text()
+    leftovers = [p for p in work.rglob("*") if p.is_file()]
+    assert leftovers == [], f"work/ must be garbage-collected after success: {leftovers}"
+
+    # Each output carries its own book's chapters (no cross-contamination).
+    first_chapters = probe_chapters(home / "book.m4b")
+    second_chapters = probe_chapters(home / "other.m4b")
+    assert len(first_chapters) == 5 and len(second_chapters) == 3
+    assert "风雪夜归人" in first_chapters[0]["tags"]["title"]
+    assert "另一本" in second_chapters[0]["tags"]["title"]
 
 
 @need_ffmpeg
@@ -349,3 +355,66 @@ def workdir_for(home):
     path = home / "home" / "work"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+@need_ffmpeg
+def test_output_owned_by_another_book_requires_overwrite(book_path, home):
+    """Two books must never silently write the same output file."""
+
+    from helpers import Chapter, make_epub
+
+    other = make_epub(
+        home / "other.epub",
+        [Chapter(title=f"另一本第{i + 1}章", paragraphs=[f"另一本正文{i}。"])
+         for i in range(3)],
+    )
+    out = home / "shared.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+
+    blocked = _invoke(["run", str(other), "--tts", "fake", "-o", str(out)], home)
+    assert blocked.exit_code == 1, blocked.output
+    assert "built for another book" in blocked.output
+
+    allowed = _invoke(
+        ["run", str(other), "--tts", "fake", "-o", str(out), "--overwrite"], home)
+    assert allowed.exit_code == 0, allowed.output
+    assert "wrote" in allowed.output
+
+
+@need_ffmpeg
+def test_run_blocks_while_another_process_writes_the_output(book_path, home):
+    """The per-output lock must fail fast instead of interleaving ffmpeg runs."""
+
+    from filelock import FileLock
+
+    from soundbook.config import sha256_text
+
+    out = home / "locked.m4b"
+    locks = home / "home" / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    out_lock = FileLock(str(locks / f"out-{sha256_text(str(out.resolve()))[:32]}.lock"))
+    out_lock.acquire(timeout=0)
+    try:
+        result = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    finally:
+        out_lock.release()
+    assert result.exit_code == 1, result.output
+    assert "already writing" in result.output
+
+
+@need_ffmpeg
+def test_legacy_shared_work_files_are_removed_on_run(book_path, home):
+    """Pre-0.3.2 scratch files in work/ must not survive a run (ADR-025/026)."""
+
+    work = home / "home" / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    legacy = [work / "concat.txt", work / "chapters.ffmeta",
+              work / "silence-24000-220ms.flac", work / "cover.jpg"]
+    for path in legacy:
+        path.write_bytes(b"stale")
+
+    result = _invoke(
+        ["run", str(book_path), "--tts", "fake", "-o", str(home / "book.m4b")], home)
+    assert result.exit_code == 0, result.output
+    assert all(not path.exists() for path in legacy)

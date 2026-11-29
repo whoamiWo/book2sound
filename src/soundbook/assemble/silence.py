@@ -8,9 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from soundbook.util.audio import write_silence_flac
-
-SAMPLE_RATE = 24_000
+from soundbook.util.audio import SAMPLE_RATE, write_silence_flac
 
 
 def samples_for_ms(ms: int, sample_rate: int = SAMPLE_RATE) -> int:

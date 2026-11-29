@@ -68,3 +68,52 @@ def test_replace_chapters_keeps_segments_of_surviving_chapters(db):
     assert db.execute(
         "SELECT COUNT(*) AS n FROM segments WHERE book_id=?", (book_id,)
     ).fetchone()["n"] == 2
+
+
+def test_connect_stamps_the_schema_version(db):
+    from soundbook.db import SCHEMA_VERSION
+
+    row = db.execute("PRAGMA user_version").fetchone()
+    assert row[0] == SCHEMA_VERSION
+
+
+def test_schema_version_survives_reconnect(tmp_path):
+    from soundbook.db import SCHEMA_VERSION
+
+    path = tmp_path / "state.sqlite"
+    db = connect(path)
+    replace_chapters(db, "book", [_draft(0)])
+    db.commit()
+    db.close()
+
+    db = connect(path)
+    try:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("SELECT COUNT(*) FROM chapters").fetchone()[0] == 1
+    finally:
+        db.close()
+
+
+def test_unversioned_database_with_data_is_stamped_and_kept(tmp_path):
+    """A pre-0.3.3 database (user_version=0) must migrate, not be recreated."""
+
+    import sqlite3
+
+    from soundbook.db import SCHEMA, SCHEMA_VERSION
+
+    path = tmp_path / "old.sqlite"
+    raw = sqlite3.connect(str(path))
+    raw.executescript(SCHEMA)
+    raw.execute(
+        "INSERT INTO books (book_id, path, title, status, created_at, updated_at) "
+        "VALUES ('legacy', '/x.epub', '旧书', 'done', 0, 0)")
+    raw.commit()
+    raw.close()
+
+    db = connect(path)
+    try:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        row = db.execute("SELECT title, status FROM books WHERE book_id='legacy'").fetchone()
+        assert row["title"] == "旧书" and row["status"] == "done"
+    finally:
+        db.close()

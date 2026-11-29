@@ -8,6 +8,7 @@ than the one ``inspect`` already wrote to the database (§3.7).
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 import threading
 import time
@@ -98,6 +99,11 @@ def prepare(
     strategy, drafts = choose_strategy(book, policies.chaptering)
     classify_skippable(drafts, policies.chaptering)
     replace_chapters(db, book.info.book_id, drafts)
+    # Commit before the (CPU-bound) clean/segment pass: holding one write
+    # transaction across it blocks a concurrent run on a *different* book for
+    # the whole duration. Segment reconciliation below is idempotent, so a
+    # crash in between is repaired by the next run.
+    db.commit()
 
     all_paragraphs = [p for draft in drafts for p in draft.paragraphs]
     drops = repeated_headers(all_paragraphs, policies.clean)
@@ -334,6 +340,9 @@ def build_artifact(
         },
     )
     db.commit()
+    # GC: the per-book scratch dir is only needed while ffmpeg is running; on
+    # failure it is kept for debugging (its files are harmless and tiny).
+    shutil.rmtree(work, ignore_errors=True)
     return result
 
 

@@ -199,15 +199,24 @@ def probe_chapters(path: str | Path) -> list[dict]:
 
 
 def verify_output(path: str | Path, expected_spans, tolerance_ms: int = 150) -> list[str]:
-    """Chapter count and START drift, per the acceptance table (§5)."""
+    """Chapter count, START/END drift and zero-length spans (§5 acceptance table)."""
 
     problems: list[str] = []
     chapters = probe_chapters(path)
     if len(chapters) != len(expected_spans):
         problems.append(f"chapter count {len(chapters)} != expected {len(expected_spans)}")
+    for span in expected_spans:
+        if span.end_ms <= span.start_ms:
+            problems.append(f"chapter {span.chapter_idx} has an empty span")
     for got, want in zip(chapters, expected_spans, strict=False):
         start_ms = int(round(float(got["start_time"]) * 1000))
         if abs(start_ms - want.start_ms) > tolerance_ms:
             problems.append(
                 f"chapter {want.chapter_idx} START {start_ms} ms, expected {want.start_ms} ms")
+        end_ms = int(round(float(got["end_time"]) * 1000))
+        # AAC adds codec delay/priming at the tail; allow a slightly wider
+        # window for END than for START (the promise concerns chapter starts).
+        if abs(end_ms - want.end_ms) > 2 * tolerance_ms:
+            problems.append(
+                f"chapter {want.chapter_idx} END {end_ms} ms, expected {want.end_ms} ms")
     return problems

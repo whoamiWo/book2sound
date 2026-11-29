@@ -15,8 +15,7 @@ from dataclasses import dataclass
 
 from soundbook.assemble.silence import ensure_silence
 from soundbook.models import ChapterSpan, TimelineEntry
-
-SAMPLE_RATE = 24_000
+from soundbook.util.audio import SAMPLE_RATE
 
 
 @dataclass

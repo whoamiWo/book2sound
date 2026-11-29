@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from soundbook.models import BookInfo, ChapterDraft, SegmentDraft
@@ -72,13 +73,34 @@ CREATE INDEX IF NOT EXISTS idx_segments_status
     ON segments (book_id, status, chapter_idx, seg_idx);
 """
 
+#: Bump when the schema changes; add a matching entry to ``MIGRATIONS``.
+SCHEMA_VERSION = 1
+
+
+def _migrate_v1(db: sqlite3.Connection) -> None:
+    """Baseline: schema was previously unversioned; only stamp the version."""
+
+
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
+    (1, _migrate_v1),
+]
+
 
 def connect(path: str | Path) -> sqlite3.Connection:
     db = sqlite3.connect(str(path), timeout=30.0)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=60000")
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(SCHEMA)
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == 0:
+        db.executescript(SCHEMA)
+    for target, migrate in MIGRATIONS:
+        if version < target:
+            migrate(db)
+            db.execute(f"PRAGMA user_version={target}")
+            version = target
+    db.commit()
     return db
 
 

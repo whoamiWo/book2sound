@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,7 +16,14 @@ import click
 from filelock import FileLock, Timeout
 
 from soundbook import DIST_NAME, PIPELINE_VERSION, __version__, config
-from soundbook.config import AudioPolicy, Policies, SegmentPolicy, TTSConfig
+from soundbook.config import (
+    AudioPolicy,
+    Policies,
+    SegmentPolicy,
+    TTSConfig,
+    sha256_text,
+    text_fingerprint,
+)
 from soundbook.db import (
     connect,
     done_segments,
@@ -197,6 +205,7 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
         "skippable_chapters": skippable,
         "total_chars": sum(c.draft.char_count for c in chapters),
         "n_segments": prepared.n_segments,
+        "text_fingerprint": text_fingerprint(policies),
         "obfuscated_fonts": list(info.obfuscated_fonts),
         "cover_sha256": info.cover_sha256,
         "chapters": [
@@ -306,6 +315,126 @@ def status(book: str | None) -> None:
 
 
 # --------------------------------------------------------------------------
+# cache
+# --------------------------------------------------------------------------
+
+
+def _cache_files() -> list[Path]:
+    root = config.cache_dir()
+    if not root.is_dir():
+        return []
+    return sorted(root.rglob("*.flac"))
+
+
+@cli.group()
+def cache() -> None:
+    """Inspect and prune the content-addressed audio cache."""
+
+
+@cache.command("size")
+def cache_size() -> None:
+    """Show how much space the FLAC cache uses."""
+
+    config.ensure_dirs()
+    files = _cache_files()
+    total = sum(f.stat().st_size for f in files)
+    click.echo(f"{config.cache_dir()}")
+    click.echo(f"  {len(files)} files, {total / 1e9:.2f} GB")
+    if files:
+        oldest = min(f.stat().st_mtime for f in files)
+        click.echo(f"  oldest: {time.strftime('%Y-%m-%d', time.localtime(oldest))}")
+
+
+@cache.command("prune")
+@click.option("--older-than", "days", type=int, default=None,
+              help="also remove files older than DAYS")
+@click.option("--unused", is_flag=True,
+              help="remove files no segment row in this home's database references")
+@click.option("--dry-run", is_flag=True, help="report without deleting")
+def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
+    """Delete cached FLACs by age and/or because nothing references them."""
+
+    config.ensure_dirs()
+    if days is None and not unused:
+        _fail("nothing to do: pass --older-than DAYS and/or --unused", EXIT_ERROR)
+    referenced: set[str] = set()
+    if unused:
+        db = connect(config.db_path())
+        try:
+            referenced = {
+                row["audio_path"]
+                for row in db.execute(
+                    "SELECT audio_path FROM segments WHERE audio_path IS NOT NULL")
+            }
+        finally:
+            db.close()
+    cutoff = time.time() - days * 86400 if days is not None else None
+    removed = 0
+    freed = 0
+    for path in _cache_files():
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if cutoff is not None and stat.st_mtime >= cutoff:
+            continue
+        if unused and str(path) in referenced:
+            continue
+        removed += 1
+        freed += stat.st_size
+        if not dry_run:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    if not dry_run:
+        # Drop emptied two-char shard directories.
+        for shard in config.cache_dir().glob("??"):
+            try:
+                shard.rmdir()
+            except OSError:
+                pass
+    verb = "would remove" if dry_run else "removed"
+    click.echo(f"{verb} {removed} file(s), freeing {freed / 1e6:.1f} MB")
+    if unused:
+        click.echo("note: --unused only knows this home's state.sqlite; a cache shared "
+                   "with another SOUNDBOOK_HOME may still hold its references", err=True)
+
+
+@cache.command("verify")
+@click.option("--prune", is_flag=True, help="delete corrupt/unreadable FLAC files")
+def cache_verify(prune: bool) -> None:
+    """Check every cached FLAC's STREAMINFO; optionally delete the corrupt ones."""
+
+    config.ensure_dirs()
+    from soundbook.util.audio import flac_total_samples
+
+    files = _cache_files()
+    corrupt: list[Path] = []
+    for path in files:
+        try:
+            samples = flac_total_samples(path)
+        except Exception:  # noqa: BLE001 - any parse failure counts as corrupt
+            samples = None
+        if not samples:
+            corrupt.append(path)
+    click.echo(f"{len(files)} file(s) scanned, {len(corrupt)} corrupt or unreadable")
+    for path in corrupt[:20]:
+        click.echo(f"  {path}", err=True)
+    if len(corrupt) > 20:
+        click.echo(f"  … {len(corrupt) - 20} more", err=True)
+    if prune:
+        deleted = 0
+        for path in corrupt:
+            try:
+                path.unlink()
+                deleted += 1
+            except OSError:
+                pass
+        click.echo(f"deleted {deleted} corrupt file(s)")
+
+
+# --------------------------------------------------------------------------
 # voices
 # --------------------------------------------------------------------------
 
@@ -346,6 +475,22 @@ def voices(lang_code: str | None, as_json: bool) -> None:
 # --------------------------------------------------------------------------
 
 
+_LEGACY_WORK_PATTERNS = ("concat.txt", "chapters.ffmeta", "cover.*", "silence-*.flac")
+
+
+def _cleanup_legacy_work_files() -> None:
+    """Remove pre-0.3.2 scratch files from the shared work/ root (ADR-025/026)."""
+
+    work = config.work_dir()
+    for pattern in _LEGACY_WORK_PATTERNS:
+        for path in work.glob(pattern):
+            try:
+                if path.is_file() or path.is_symlink():
+                    path.unlink()
+            except OSError:
+                pass
+
+
 def _validate_run_options(rate: float, jobs: int, max_retries: int) -> None:
     if rate <= 0:
         _fail(f"--rate must be positive, got {rate}", EXIT_ERROR)
@@ -372,10 +517,12 @@ def _validate_run_options(rate: float, jobs: int, max_retries: int) -> None:
               help="also narrate chapters classified as front/back matter")
 @click.option("--allow-incomplete", is_flag=True,
               help="package what finished, still exit 2")
+@click.option("--overwrite", is_flag=True,
+              help="replace an output file that was built for another book")
 def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: float,
         jobs: int, max_retries: int, endpoint: str | None, bitrate: str | None,
         no_loudnorm: bool, no_speak_titles: bool, include_front_matter: bool,
-        allow_incomplete: bool) -> None:
+        allow_incomplete: bool, overwrite: bool) -> None:
     """Synthesize and package a book. Resumable: rerunning does only new work."""
 
     config.ensure_dirs()
@@ -417,6 +564,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             _fail(f"another {DIST_NAME} process is already working on this book "
                   f"(lock: {lock.lock_file})", EXIT_ERROR)
             return
+        _cleanup_legacy_work_files()
 
         prepared = prepare(db, book_path, policies,
                            include_skippable=include_front_matter,
@@ -469,6 +617,19 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
 
         output = (Path(out).expanduser() if out
                   else Path.cwd() / f"{book_path.stem}.m4b").resolve()
+        owner = db.execute(
+            "SELECT a.book_id, b.path AS owner_path FROM artifacts a "
+            "LEFT JOIN books b ON b.book_id = a.book_id "
+            "WHERE a.output_path=? AND a.book_id!=?",
+            (str(output), book_id)).fetchone()
+        if owner is not None and not overwrite:
+            # An edited EPUB has a new book_id but the same source path; that
+            # is the normal "edit then rerun" flow and must keep working.
+            same_source = (owner["owner_path"] is not None
+                           and Path(owner["owner_path"]).resolve() == book_path.resolve())
+            if not same_source:
+                _fail(f"{output} was built for another book ({owner['book_id'][:12]}…); "
+                      f"pass --overwrite to replace it", EXIT_ERROR)
         artifact = get_artifact(db, book_id)
         sig = content_signature(db, book_id)
         if (artifact is not None and Path(artifact["output_path"]) == output
@@ -477,14 +638,27 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                                        prepared.book.info.cover_sha256)):
             click.echo(f"up to date: {output}")
         else:
+            # Two processes may target the same output for different books;
+            # hold a per-output lock while ffmpeg writes it.
+            out_lock = FileLock(
+                str(config.locks_dir() / f"out-{sha256_text(str(output))[:32]}.lock"))
             try:
-                result = build_artifact(
-                    db, prepared.book, policies=policies, output=output,
-                    allow_loudnorm=tts_name != "fake" and policies.audio.loudnorm,
-                )
-            except InsufficientSpace as exc:
-                _fail(str(exc), EXIT_DISK)
-                return
+                out_lock.acquire(timeout=0)
+            except Timeout:
+                _fail(f"another {DIST_NAME} process is already writing {output}",
+                      EXIT_ERROR)
+            try:
+                try:
+                    result = build_artifact(
+                        db, prepared.book, policies=policies, output=output,
+                        allow_loudnorm=tts_name != "fake" and policies.audio.loudnorm,
+                    )
+                except InsufficientSpace as exc:
+                    _fail(str(exc), EXIT_DISK)
+                    return
+            finally:
+                if out_lock.is_locked:
+                    out_lock.release()
             for warning in result.warnings:
                 click.echo(f"warning: {warning}", err=True)
             click.echo(f"wrote {result.path} ({result.duration_ms / 1000 / 60:.1f} min, "

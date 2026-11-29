@@ -8,6 +8,42 @@ All notable changes to this project are documented here. The format follows
 cleaning, chapter-selection or segmentation semantics change, because it is part of the cache key
 (see ADR-007).
 
+## [0.3.3] - 2026-11-29
+
+Maintenance release: output-file safety, cache/scratch GC, schema versioning, plus debt cleanup.
+No parsing/cleaning/chaptering/segmentation semantics changed; `PIPELINE_VERSION` stays `0.3.1`.
+
+### Added
+
+- `--overwrite` on `run`: replacing an M4B that another book already built now requires it. Rebuilding
+  after editing the same EPUB still works without the flag (same source path, new book id).
+- `epub2m4b cache size`, `cache verify [--prune]`, `cache prune [--older-than DAYS] [--unused]
+  [--dry-run]`. The FLAC cache previously grew forever and never had a way to be inspected or pruned.
+- `inspect --json` now carries `text_fingerprint` (parse/clean/segment policy diagnostics), so the
+  previously unused helper has a real consumer.
+- SQLite `PRAGMA user_version` schema versioning with a `MIGRATIONS` ladder in `db.py`; connecting to
+  an older database applies registered migrations instead of relying on `CREATE TABLE IF NOT EXISTS`.
+
+### Fixed
+
+- Two processes writing the same output path are now serialised by a per-output lock
+  (`locks/out-<hash>.lock`) and fail fast with a clear message; previously the last writer silently
+  replaced the other's file.
+- `verify_output` also checks each chapter's END (2× tolerance) and reports empty spans, so the
+  acceptance-table promise is enforced on both edges.
+- `prepare()` commits the chapter plan before the CPU-bound clean/segment pass, and `connect()` sets
+  `busy_timeout=60000`; one long write transaction previously blocked unrelated books.
+
+### Changed
+
+- `work/<book_id>/` is removed after a successful package, and stale pre-0.3.2 scratch files at the
+  `work/` root (`concat.txt`, `chapters.ffmeta`, `cover.*`, `silence-*.flac`) are cleaned on `run`.
+- The 24 kHz segment rate now has a single source (`util/audio.SAMPLE_RATE`); `assemble.silence` and
+  `assemble.concat` no longer carry their own copies.
+- Removed dead API surface: `BookInfo.unsupported` (always `None`; unusable books raise
+  `UnusableBook` instead).
+- CI tests on Python 3.14 as well (classifier added); lint pins `ruff==0.17.*`.
+
 ## [0.3.2] - 2026-11-28
 
 Audit follow-up (see ADR-025): concurrency isolation for packaging, plus three small fixes.

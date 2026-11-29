@@ -30,7 +30,6 @@ def test_font_obfuscation_is_readable(tmp_path):
         encryption_xml=FONT_ENCRYPTION,
     ))
     assert book.info.obfuscated_fonts
-    assert book.info.unsupported is None
 
 
 def test_real_drm_is_unusable(tmp_path):

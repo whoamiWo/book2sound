@@ -232,3 +232,37 @@ v5 计划 §3.9 把 spike 3 降级为安装检查：`soundfile` 不可用则段�
   `test_doctor_low_space_is_advisory`、`test_small_book_runs_with_modest_free_space`、
   `test_packaging_space_check_uses_the_output_filesystem`、
   `test_non_default_output_sample_rate_keeps_the_timeline_accurate`。
+
+## ADR-026 输出文件防覆盖、缓存与临时目录回收、schema 版本化
+
+2026-11-29。0.3.2 发布后的债务清理（A 档）。四项决定，均不触及分章/清洗/分段语义。
+
+- **输出防覆盖**：`run` 在封装前查询 `artifacts` 表，若目标绝对路径已属于**另一本书**
+  （`book_id` 不同）则退出码 1 并提示 `--overwrite`。判定时允许一个例外：旧 artifact 所属
+  书籍的 `books.path` 与当前输入 resolve 后相同——这是“同一 EPUB 编辑后重跑”的正常流程，
+  `book_id` 会变但必须允许覆盖。同时按输出路径加 `locks/out-<sha256(path)[:32]>.lock` 非阻塞锁，
+  两个进程写同一目标时第二个快速失败，而不是靠最后 rename 胜出。
+- **GC**：`work/<book_id>/` 在封装成功后 `rmtree`（失败时保留供排查，内容只是 concat 列表、
+  ffmeta、封面与 2–3 个小静音 FLAC）；`run` 启动时清理 0.3.2 之前遗留在共享 `work/` 根目录的
+  固定名文件。缓存侧新增 `cache size / verify [--prune] / prune [--older-than --unused --dry-run]`。
+  `--unused` 只能看到当前 `SOUNDBOOK_HOME` 的数据库引用，因此帮助文本与 README 都明确提示
+  不要在多库共享缓存时使用；`--older-than` 是唯一安全的跨库清理方式（内容寻址下误删只会
+  导致重新合成，不会产出错误音频）。
+- **schema 版本化**：`db.SCHEMA_VERSION` + `MIGRATIONS` 阶梯，连接时读 `PRAGMA user_version`；
+  版本 0（无标记的旧库）先 `executescript(SCHEMA)`（全部 `IF NOT EXISTS`，对已有库幂等），
+  再按阶梯补迁移并写回版本号。基线迁移 `_migrate_v1` 为空，只为把已有数据库“盖章”。
+  以后删 `chapters.status` 死列或加约束时，只需新增一条迁移而不必重写 `connect`。
+- **单源 24 kHz**：段音频采样率只在 `util/audio.SAMPLE_RATE` 定义，`assemble.silence` 与
+  `assemble.concat` 改为导入。ADR-025 已经证明散落的采样率常量会出错，这里消除最后一个隐患。
+- **`verify_output` 双端校验**：除 START（150 ms）外校验 END（300 ms，AAC 尾部编码延迟），
+  并对 `end_ms <= start_ms` 的空章节直接报问题；空 span 在 ffmetadata 里是合法的，所以只能
+  在自校验里发现。
+- **事务拆分与 busy_timeout**：`prepare()` 写完章节行即 commit，再进入清洗/分段；`connect()`
+  设 `busy_timeout=60000`。原实现把整段 CPU 工作包在一个隐式写事务里，另一本书的进程要等它结束。
+  分段重建是幂等的，中途崩溃由下次运行修复。
+- **版本**：`PIPELINE_VERSION` 保持 `0.3.1`（无语义变化），包版本升 `0.3.3`。
+  回归测试：`test_output_owned_by_another_book_requires_overwrite`、
+  `test_run_blocks_while_another_process_writes_the_output`、
+  `test_legacy_shared_work_files_are_removed_on_run`、`test_work_files_are_per_book`（改为断言
+  work 目录被回收）、`tests/e2e/test_cache.py`（size/verify/prune/dry-run）、
+  `test_connect_stamps_the_schema_version`、`test_schema_version_survives_reconnect`。
