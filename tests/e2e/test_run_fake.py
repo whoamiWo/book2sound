@@ -148,6 +148,23 @@ def test_inspect_does_not_downgrade_finished_status(book_path, home):
     db.close()
 
 
+def test_inspect_blocks_while_book_is_locked(book_path, home):
+    from filelock import FileLock
+
+    from soundbook.util.hashing import sha256_file
+
+    locks = home / "home" / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(locks / f"{sha256_file(book_path)}.lock"))
+    lock.acquire(timeout=0)
+    try:
+        result = _invoke(["inspect", str(book_path)], home)
+    finally:
+        lock.release()
+    assert result.exit_code == 1, result.output
+    assert "already working on this book" in result.output
+
+
 @need_ffmpeg
 def test_second_run_on_a_locked_book_exits_1(book_path, home):
     """Book-level mutual exclusion must fail fast and clearly, not crash."""
@@ -172,7 +189,8 @@ def test_second_run_on_a_locked_book_exits_1(book_path, home):
 
 @need_ffmpeg
 @pytest.mark.parametrize("option", [
-    "--rate=0", "--rate=-1", "--jobs=0", "--max-retries=0",
+    "--rate=0", "--rate=-1", "--rate=nan", "--rate=inf", "--rate=-inf",
+    "--jobs=0", "--max-retries=0",
 ])
 def test_invalid_numeric_options_exit_1(book_path, home, option):
     result = _invoke(
@@ -263,9 +281,9 @@ def test_relative_output_rerun_from_another_cwd_is_up_to_date(book_path, home, m
     assert "up to date" in again.output
 
 
-def test_status_on_missing_file_exits_1_with_a_message(home):
+def test_status_on_missing_file_exits_3_with_a_message(home):
     result = _invoke(["status", str(home / "nope.epub")], home)
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 3, result.output
     assert "cannot read" in result.output
 
 
@@ -328,6 +346,24 @@ def test_packaging_space_check_uses_the_output_filesystem(book_path, home, monke
 
 
 @need_ffmpeg
+def test_cached_synthesis_does_not_require_new_flac_space(book_path, home, monkeypatch):
+    out = home / "cached-space.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+    from soundbook import config
+
+    monkeypatch.setattr(config, "cache_dir", lambda: home / "cache")
+    monkeypatch.setattr("soundbook.pipeline.cache_dir", lambda: home / "cache")
+    monkeypatch.setattr("soundbook.pipeline.check_space",
+                        lambda path, pending, total: (_ for _ in ()).throw(
+                            AssertionError(f"cached synthesis was charged for {pending} chars"))
+                        if pending else None)
+    second = _invoke(
+        ["run", str(book_path), "--tts", "fake", "-o", str(home / "cached-space-2.m4b")], home)
+    assert second.exit_code == 0, second.output
+
+
+@need_ffmpeg
 def test_non_default_output_sample_rate_keeps_the_timeline_accurate(book_path, home):
     """Segments stay 24 kHz; only the finished M4B is resampled (ADR-025)."""
 
@@ -369,6 +405,27 @@ def workdir_for(home):
     path = home / "home" / "work"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+@pytest.mark.parametrize("alias", [False, True], ids=["same-path", "symlink"])
+@pytest.mark.parametrize("overwrite", [False, True], ids=["default", "overwrite"])
+def test_run_never_overwrites_input_epub(book_path, home, alias, overwrite):
+    original = book_path.read_bytes()
+    output = home / "alias.epub"
+    if alias:
+        output.symlink_to(book_path)
+    else:
+        output = book_path
+
+    args = ["run", str(book_path), "--tts", "fake", "-o", str(output)]
+    if overwrite:
+        args.append("--overwrite")
+    result = _invoke(args, home)
+
+    assert result.exit_code == 3, result.output
+    assert "output path must not be the input EPUB" in result.output
+    assert book_path.read_bytes() == original
+    assert not any((home / "cache").rglob("*"))
 
 
 @need_ffmpeg

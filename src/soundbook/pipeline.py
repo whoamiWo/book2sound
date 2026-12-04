@@ -172,6 +172,13 @@ class SynthReport:
         return not self.failed
 
 
+def _cached_samples(path: Path) -> int | None:
+    try:
+        return flac_total_samples(path) or None
+    except Exception:  # noqa: BLE001 - corrupted cache: regenerate it
+        return None
+
+
 def synthesize(
     db: sqlite3.Connection,
     book_id: str,
@@ -187,13 +194,15 @@ def synthesize(
     if not rows:
         return report
 
-    chars_pending = sum(len(r["text"]) for r in rows)
+    chars_pending = sum(len(r["text"]) for r in rows
+                        if _cached_samples(audio_path(make_audio_key(r["text"], synth_fp))) is None)
     # Only the FLAC cache lives on this filesystem; the finished M4B estimate is
     # checked against the *output* directory in build_artifact, because output
     # is often on a different mount than the cache.
     check_space(cache_dir(), chars_pending, 0)
 
     local = threading.local()
+    cancelled = threading.Event()
 
     def backend():
         if not hasattr(local, "instance"):
@@ -201,16 +210,16 @@ def synthesize(
         return local.instance
 
     def work(row) -> dict:
+        if cancelled.is_set():
+            return {"row": row, "key": None, "path": None, "n_samples": None,
+                    "error": "cancelled", "cached": False}
         key = make_audio_key(row["text"], synth_fp)
         target = audio_path(key)
         # A cached FLAC from an earlier run is reused verbatim: switching back
         # to a previous voice must cost zero synthesis (plan §5).
         if target.is_file():
-            try:
-                cached = flac_total_samples(target)
-            except Exception:  # noqa: BLE001 - corrupted cache: overwrite it
-                cached = None
-            if cached:
+            cached = _cached_samples(target)
+            if cached is not None:
                 return {"row": row, "key": key, "path": str(target),
                         "n_samples": cached, "error": None, "cached": True}
         last_error = "unknown error"
@@ -253,13 +262,11 @@ def synthesize(
             db.commit()
             if progress:
                 progress(report.done + len(report.failed), report.total)
-    except BaseException:  # pragma: no cover - CLI maps this to 130
-        # Interrupt must not wait for every queued segment: cancel pending
-        # futures and return immediately; the at-most ``jobs`` running
-        # tasks finish on their own (threads cannot be killed in Python).
-        for future in futures:
-            future.cancel()
-        pool.shutdown(wait=False, cancel_futures=True)
+    except BaseException:
+        # Queued work can be cancelled, but running threads must finish before
+        # the caller releases its book lock and closes the database.
+        cancelled.set()
+        pool.shutdown(wait=True, cancel_futures=True)
         raise
     else:
         pool.shutdown(wait=True)

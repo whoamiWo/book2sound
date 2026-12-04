@@ -49,6 +49,7 @@ def _wav(sample_rate: int = 22050, seconds: float = 0.25, freq: float = 440.0) -
 
 class _Handler(BaseHTTPRequestHandler):
     requests: list[dict] = []
+    authorizations: list[str | None] = []
 
     def log_message(self, *args):  # silence test output
         pass
@@ -60,6 +61,7 @@ class _Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         payload = json.loads(self.rfile.read(length).decode("utf-8"))
         type(self).requests.append(payload)
+        type(self).authorizations.append(self.headers.get("Authorization"))
         body = _wav()
         self.send_response(200)
         self.send_header("Content-Type", "audio/wav")
@@ -71,6 +73,7 @@ class _Handler(BaseHTTPRequestHandler):
 @pytest.fixture()
 def speech_server():
     _Handler.requests = []
+    _Handler.authorizations = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -104,6 +107,28 @@ def test_openai_compat_synth_resamples_to_24k_mono(speech_server, home):
     assert requests[0]["response_format"] == "wav"
     # 0.25 s @ 24 kHz mono s16le = 12000 bytes
     assert len(pcm) == 12_000
+
+
+@need_ffmpeg
+@pytest.mark.parametrize("name, expected", [
+    ("SOUNDBOOK_TTS_API_KEY", "Bearer preferred"),
+    ("OPENAI_API_KEY", "Bearer openai"),
+])
+def test_openai_compat_sends_bearer_auth(speech_server, home, monkeypatch, name, expected):
+    endpoint, requests = speech_server
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    monkeypatch.delenv("SOUNDBOOK_TTS_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv(name, expected.removeprefix("Bearer "))
+    if name == "SOUNDBOOK_TTS_API_KEY":
+        monkeypatch.setenv("OPENAI_API_KEY", "fallback")
+
+    backend = OpenAICompatBackend(TTSConfig(backend="openai_compat", endpoint=endpoint))
+    backend.synth("测试认证。")
+    assert requests
+    assert _Handler.authorizations[-1] == expected
 
 
 @need_ffmpeg

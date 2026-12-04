@@ -39,6 +39,57 @@ class FlakyBackend:
         return self._inner.synth(text)
 
 
+def test_interruption_waits_for_running_workers(home, monkeypatch):
+    import threading
+    from dataclasses import replace
+
+    from helpers import simple_book
+
+    import soundbook.pipeline as pipeline
+    from soundbook import config
+    from soundbook.config import AudioPolicy, Policies
+    from soundbook.db import connect
+    from soundbook.tts.fake import FakeBackend
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    calls = []
+
+    class BlockingBackend(FakeBackend):
+        def synth(self, text):
+            if not started.is_set():
+                started.set()
+                release.wait(timeout=10)
+            calls.append(text)
+            finished.set()
+            return super().synth(text)
+
+    def interrupt_encoding(*args, **kwargs):
+        release.set()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pipeline, "pcm_to_flac", interrupt_encoding)
+    config.ensure_dirs()
+    db = connect(config.db_path())
+    try:
+        prepared = pipeline.prepare(
+            db, simple_book(home / "interrupt.epub", n_chapters=2),
+            replace(Policies(), audio=AudioPolicy(sample_rate=48_000)),
+            synth_fp="interrupt-test")
+        try:
+            pipeline.synthesize(db, prepared.book.info.book_id,
+                                backend_factory=BlockingBackend,
+                                synth_fp="interrupt-test", jobs=1)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("interrupt was not propagated")
+        assert finished.is_set(), "running worker must finish before interruption returns"
+    finally:
+        db.close()
+
+
 @need_ffmpeg
 def test_segment_failure_marks_terminal_and_exits_2(home, monkeypatch):
     from helpers import Chapter, make_epub

@@ -48,10 +48,14 @@ class OpenAICompatBackend:
                 "speed": float(self.config.rate or 1.0),
             }
         ).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        api_key = os.environ.get("SOUNDBOOK_TTS_API_KEY") or os.environ.get("OPENAI_API_KEY")
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         request = urllib.request.Request(
             f"{self.endpoint}/audio/speech",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         try:
