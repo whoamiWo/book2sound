@@ -207,20 +207,23 @@ def load_book(path: str | Path) -> ParsedBook:
                 cover_sha = None
                 cover_bytes = None
 
-        info = BookInfo(
-            book_id=sha256_file(book_path),
-            path=str(book_path.resolve()),
-            title=title,
-            language=language,
-            author=author,
-            publisher=publisher,
-            date=date,
-            description=description,
-            n_spine=len(documents),
-            n_toc=len(book.toc),
-            obfuscated_fonts=tuple(book.obfuscated_fonts),
-            cover_sha256=cover_sha,
-        )
+        try:
+            info = BookInfo(
+                book_id=sha256_file(book_path),
+                path=str(book_path.resolve()),
+                title=title,
+                language=language,
+                author=author,
+                publisher=publisher,
+                date=date,
+                description=description,
+                n_spine=len(documents),
+                n_toc=len(book.toc),
+                obfuscated_fonts=tuple(book.obfuscated_fonts),
+                cover_sha256=cover_sha,
+            )
+        except OSError as exc:
+            raise UnusableBook(f"cannot read EPUB: {exc}") from exc
         nav = tuple(_flatten_toc(book.toc, source="nav"))
         outline = tuple(_flatten_toc(book.outline, source="outline"))
         return ParsedBook(info=info, documents=tuple(documents), nav=nav, outline=outline,
@@ -233,7 +236,10 @@ def load_book(path: str | Path) -> ParsedBook:
 
 
 def book_id_from_path(path: str | Path) -> str:
-    return sha256_file(os.fspath(path))
+    try:
+        return sha256_file(os.fspath(path))
+    except OSError as exc:
+        raise UnusableBook(f"cannot read EPUB: {exc}") from exc
 
 
 def _join_creators(creators) -> str | None:

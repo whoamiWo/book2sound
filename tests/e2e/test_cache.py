@@ -86,7 +86,56 @@ def test_cache_prune_older_than_and_dry_run(book_path, home):
     assert len(list(_cache_dir(home).rglob("*.flac"))) == 0
 
 
-@need_ffmpeg
+def test_cache_deletion_is_blocked_during_synthesis(home):
+    from filelock import FileLock
+
+    locks = home / "home" / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(locks / "synthesis.lock"))
+    cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
+    lock.acquire(timeout=0)
+    try:
+        pruned = _invoke(["cache", "prune", "--older-than", "0"], home)
+        verified = _invoke(["cache", "verify", "--prune"], home)
+        read_only = _invoke(["cache", "verify"], home)
+        dry_run = _invoke(["cache", "prune", "--older-than", "0", "--dry-run"], home)
+    finally:
+        lock.release()
+
+    for result in (pruned, verified):
+        assert result.exit_code == 1, result.output
+        assert "while synthesis is running" in result.output
+    for result in (read_only, dry_run):
+        assert result.exit_code == 0, result.output
+    assert cached.is_file()
+
+
+def test_cache_prune_reports_deletion_failure(home, monkeypatch):
+    cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
+
+    def deny_unlink(self):
+        raise PermissionError("synthetic denial")
+
+    monkeypatch.setattr("pathlib.Path.unlink", deny_unlink)
+    result = _invoke(["cache", "prune", "--older-than", "0"], home)
+    assert result.exit_code == 1, result.output
+    assert "removed 0 file(s)" in result.output
+    assert "could not delete" in result.output
+    assert cached.is_file()
+
+
+def test_cache_verify_does_not_delete_unreadable_flac(home, monkeypatch):
+    cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
+    monkeypatch.setattr(
+        "soundbook.util.audio.flac_total_samples",
+        lambda path: (_ for _ in ()).throw(PermissionError("temporary denial")))
+    result = _invoke(["cache", "verify", "--prune"], home)
+    assert result.exit_code == 0, result.output
+    assert "0 corrupt" in result.output
+    assert "could not read" in result.output
+    assert cached.is_file()
+
+
 def test_cache_prune_without_options_is_an_error(home):
     result = _invoke(["cache", "prune"], home)
     assert result.exit_code == 1, result.output

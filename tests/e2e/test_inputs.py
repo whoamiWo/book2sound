@@ -70,7 +70,23 @@ def test_image_only_book_exits_3(home):
     assert result.exit_code == 3, result.output
 
 
-@need_ffmpeg
+@pytest.mark.parametrize("command", ["inspect", "run", "status"])
+def test_unreadable_book_exits_3(home, monkeypatch, command):
+    book = home / "denied.epub"
+    book.write_bytes(b"book")
+    monkeypatch.setattr("soundbook.ingest.loader.sha256_file",
+                        lambda path: (_ for _ in ()).throw(PermissionError("denied")))
+    if command == "status":
+        monkeypatch.setattr("soundbook.util.hashing.sha256_file",
+                            lambda path: (_ for _ in ()).throw(PermissionError("denied")))
+    args = [command, str(book)]
+    if command == "run":
+        args += ["--tts", "fake"]
+    result = _invoke(args, home)
+    assert result.exit_code == 3, result.output
+    assert "cannot read" in result.output
+
+
 def test_not_an_epub_exits_3(home):
     bogus = home / "not-a-book.epub"
     bogus.write_text("this is not a zip file", encoding="utf-8")

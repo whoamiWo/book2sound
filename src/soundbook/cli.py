@@ -7,6 +7,7 @@ Exit codes: 0 success · 1 general error · 2 failed/incomplete segments ·
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import time
 from dataclasses import replace
@@ -64,6 +65,13 @@ def _policies(bitrate: str | None, loudnorm: bool, speak_titles: bool) -> Polici
 def _fail(message: str, code: int) -> None:
     click.echo(f"{DIST_NAME}: {message}", err=True)
     raise SystemExit(code)
+
+
+def _acquire_lock(lock: FileLock, message: str) -> None:
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        _fail(message, EXIT_ERROR)
 
 
 def _format_duration(seconds: float) -> str:
@@ -197,13 +205,20 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
     config.ensure_dirs()
     policies = Policies()
     db = connect(config.db_path())
+    lock = None
     try:
+        lock = FileLock(str(config.locks_dir() / f"{book_id_from_path(book)}.lock"))
+        _acquire_lock(lock, f"another {DIST_NAME} process is already working on this book")
         prepared = prepare(db, book, policies,
                            include_skippable=include_front_matter,
                            write_segments=False)
     except UnusableBook as exc:
         _fail(f"cannot use {book}: {exc}", EXIT_INPUT)
         return
+    finally:
+        if lock is not None and lock.is_locked:
+            lock.release()
+        db.close()
 
     info = prepared.book.info
     chapters = prepared.chapters
@@ -292,7 +307,12 @@ def status(book: str | None, as_json: bool) -> None:
     config.ensure_dirs()
     db = connect(config.db_path())
     if as_json:
-        click.echo(json.dumps(_status_payload(db, book), ensure_ascii=False, indent=2))
+        try:
+            payload = _status_payload(db, book)
+        except UnusableBook as exc:
+            _fail(f"cannot use {book}: {exc}", EXIT_INPUT)
+            return
+        click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
         db.close()
         return
     if book:
@@ -301,7 +321,7 @@ def status(book: str | None, as_json: bool) -> None:
         try:
             book_id = sha256_file(Path(book).expanduser())
         except OSError as exc:
-            _fail(f"cannot read {book}: {exc}", EXIT_ERROR)
+            _fail(f"cannot read {book}: {exc}", EXIT_INPUT)
             return
         row = db.execute("SELECT * FROM books WHERE book_id=?", (book_id,)).fetchone()
         if row is None:
@@ -381,7 +401,7 @@ def _status_payload(db, book: str | None) -> dict:
         try:
             book_id = sha256_file(Path(book).expanduser())
         except OSError as exc:
-            _fail(f"cannot read {book}: {exc}", EXIT_ERROR)
+            _fail(f"cannot read {book}: {exc}", EXIT_INPUT)
         row = db.execute("SELECT * FROM books WHERE book_id=?", (book_id,)).fetchone()
         if row is None:
             _fail(f"not in the database yet: {book}", EXIT_ERROR)
@@ -433,48 +453,63 @@ def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
     config.ensure_dirs()
     if days is None and not unused:
         _fail("nothing to do: pass --older-than DAYS and/or --unused", EXIT_ERROR)
+    if not dry_run:
+        lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+        _acquire_lock(lock, "cannot prune the cache while synthesis is running")
     referenced: set[str] = set()
-    if unused:
-        db = connect(config.db_path())
-        try:
-            referenced = {
-                row["audio_path"]
-                for row in db.execute(
-                    "SELECT audio_path FROM segments WHERE audio_path IS NOT NULL")
-            }
-        finally:
-            db.close()
-    cutoff = time.time() - days * 86400 if days is not None else None
-    removed = 0
-    freed = 0
-    for path in _cache_files():
-        try:
-            stat = path.stat()
-        except OSError:
-            continue
-        if cutoff is not None and stat.st_mtime >= cutoff:
-            continue
-        if unused and str(path) in referenced:
-            continue
-        removed += 1
-        freed += stat.st_size
-        if not dry_run:
+    try:
+        if unused:
+            db = connect(config.db_path())
+            try:
+                referenced = {
+                    row["audio_path"]
+                    for row in db.execute(
+                        "SELECT audio_path FROM segments WHERE audio_path IS NOT NULL")
+                }
+            finally:
+                db.close()
+        cutoff = time.time() - days * 86400 if days is not None else None
+        removed = 0
+        freed = 0
+        failed = 0
+        for path in _cache_files():
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            if cutoff is not None and stat.st_mtime >= cutoff:
+                continue
+            if unused and str(path) in referenced:
+                continue
+            if dry_run:
+                removed += 1
+                freed += stat.st_size
+                continue
             try:
                 path.unlink()
-            except OSError:
-                pass
-    if not dry_run:
-        # Drop emptied two-char shard directories.
-        for shard in config.cache_dir().glob("??"):
-            try:
-                shard.rmdir()
-            except OSError:
-                pass
-    verb = "would remove" if dry_run else "removed"
-    click.echo(f"{verb} {removed} file(s), freeing {freed / 1e6:.1f} MB")
-    if unused:
-        click.echo("note: --unused only knows this home's state.sqlite; a cache shared "
-                   "with another SOUNDBOOK_HOME may still hold its references", err=True)
+            except OSError as exc:
+                failed += 1
+                click.echo(f"could not delete {path}: {exc}", err=True)
+                continue
+            removed += 1
+            freed += stat.st_size
+        if not dry_run:
+            # Drop emptied two-char shard directories.
+            for shard in config.cache_dir().glob("??"):
+                try:
+                    shard.rmdir()
+                except OSError:
+                    pass
+        verb = "would remove" if dry_run else "removed"
+        click.echo(f"{verb} {removed} file(s), freeing {freed / 1e6:.1f} MB")
+        if unused:
+            click.echo("note: --unused only knows this home's state.sqlite; a cache shared "
+                       "with another SOUNDBOOK_HOME may still hold its references", err=True)
+        if failed:
+            _fail(f"could not delete {failed} cached file(s)", EXIT_ERROR)
+    finally:
+        if not dry_run:
+            lock.release()
 
 
 @cache.command("verify")
@@ -486,28 +521,44 @@ def cache_verify(prune: bool) -> None:
     from soundbook.util.audio import flac_total_samples
 
     files = _cache_files()
-    corrupt: list[Path] = []
-    for path in files:
-        try:
-            samples = flac_total_samples(path)
-        except Exception:  # noqa: BLE001 - any parse failure counts as corrupt
-            samples = None
-        if not samples:
-            corrupt.append(path)
-    click.echo(f"{len(files)} file(s) scanned, {len(corrupt)} corrupt or unreadable")
-    for path in corrupt[:20]:
-        click.echo(f"  {path}", err=True)
-    if len(corrupt) > 20:
-        click.echo(f"  … {len(corrupt) - 20} more", err=True)
     if prune:
-        deleted = 0
-        for path in corrupt:
+        lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+        _acquire_lock(lock, "cannot prune the cache while synthesis is running")
+    try:
+        corrupt: list[Path] = []
+        unreadable: list[Path] = []
+        for path in files:
             try:
-                path.unlink()
-                deleted += 1
-            except OSError:
-                pass
-        click.echo(f"deleted {deleted} corrupt file(s)")
+                samples = flac_total_samples(path)
+            except OSError as exc:
+                unreadable.append(path)
+                click.echo(f"could not read {path}: {exc}", err=True)
+                continue
+            except Exception:  # noqa: BLE001 - malformed FLAC structure
+                samples = None
+            if not samples:
+                corrupt.append(path)
+        click.echo(f"{len(files)} file(s) scanned, {len(corrupt)} corrupt")
+        for path in corrupt[:20]:
+            click.echo(f"  {path}", err=True)
+        if len(corrupt) > 20:
+            click.echo(f"  … {len(corrupt) - 20} more", err=True)
+        if prune:
+            deleted = 0
+            failed = 0
+            for path in corrupt:
+                try:
+                    path.unlink()
+                    deleted += 1
+                except OSError as exc:
+                    failed += 1
+                    click.echo(f"could not delete {path}: {exc}", err=True)
+            click.echo(f"deleted {deleted} corrupt file(s)")
+            if failed:
+                _fail(f"could not delete {failed} corrupt file(s)", EXIT_ERROR)
+    finally:
+        if prune:
+            lock.release()
 
 
 # --------------------------------------------------------------------------
@@ -568,7 +619,7 @@ def _cleanup_legacy_work_files() -> None:
 
 
 def _validate_run_options(rate: float, jobs: int, max_retries: int) -> None:
-    if rate <= 0:
+    if not math.isfinite(rate) or rate <= 0:
         _fail(f"--rate must be positive, got {rate}", EXIT_ERROR)
     if jobs < 1:
         _fail(f"--jobs must be at least 1, got {jobs}", EXIT_ERROR)
@@ -615,8 +666,13 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
     tts_config = TTSConfig(backend=tts_name, voice=voice, rate=rate, jobs=jobs,
                            max_retries=max_retries, endpoint=endpoint)
     book_path = Path(book).expanduser()
+    output = (Path(out).expanduser() if out
+              else Path.cwd() / f"{book_path.stem}.m4b").resolve()
+    if output == book_path.resolve():
+        _fail("output path must not be the input EPUB", EXIT_INPUT)
     book_id = None
     lock = None
+    synthesis_lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
     db = connect(config.db_path())
 
     try:
@@ -640,6 +696,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             _fail(f"another {DIST_NAME} process is already working on this book "
                   f"(lock: {lock.lock_file})", EXIT_ERROR)
             return
+        _acquire_lock(synthesis_lock, "another synthesis or cache prune is already running")
         _cleanup_legacy_work_files()
 
         prepared = prepare(db, book_path, policies,
@@ -701,8 +758,6 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             click.echo("nothing was synthesized; there is no audio to package", err=True)
             raise SystemExit(EXIT_SEGMENTS)
 
-        output = (Path(out).expanduser() if out
-                  else Path.cwd() / f"{book_path.stem}.m4b").resolve()
         owner = db.execute(
             "SELECT a.book_id, b.path AS owner_path FROM artifacts a "
             "LEFT JOIN books b ON b.book_id = a.book_id "
@@ -769,6 +824,8 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
         click.echo("interrupted", err=True)
         raise SystemExit(130) from None
     finally:
+        if synthesis_lock.is_locked:
+            synthesis_lock.release()
         if lock is not None and lock.is_locked:
             lock.release()
         db.close()
