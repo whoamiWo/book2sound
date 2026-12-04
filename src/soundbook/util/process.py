@@ -6,6 +6,7 @@ shell, so Chinese book titles and paths with spaces or colons are safe.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
 
@@ -37,12 +38,19 @@ class CommandError(RuntimeError):
 
 
 def run(argv: list[str], *, stdin: bytes | None = None, check: bool = True) -> CommandResult:
-    proc = subprocess.run(
-        argv,
-        input=stdin,
-        capture_output=True,
-        check=False,
-    )
+    timeout = float(os.environ.get("SOUNDBOOK_FFMPEG_TIMEOUT", "3600"))
+    if timeout <= 0:
+        raise ValueError("SOUNDBOOK_FFMPEG_TIMEOUT must be positive")
+    try:
+        proc = subprocess.run(
+            argv,
+            input=stdin,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"command timed out after {timeout:g}s: {' '.join(argv[:6])}") from exc
     result = CommandResult(argv=list(argv), returncode=proc.returncode,
                            stdout=proc.stdout, stderr=proc.stderr)
     if check and proc.returncode != 0:

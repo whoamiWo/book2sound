@@ -11,6 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from soundbook.util.atomic import _fsync_dir
 from soundbook.util.process import CommandError, run
 
 SAMPLE_RATE = 24_000
@@ -69,7 +70,10 @@ def pcm_to_flac(
         got = flac_total_samples(tmp_name)
         if got != want:
             raise AudioError(f"FLAC sample count mismatch: wrote {got}, expected {want}")
+        with open(tmp_name, "rb") as handle:
+            os.fsync(handle.fileno())
         os.replace(tmp_name, target)
+        _fsync_dir(target.parent)
     except CommandError as exc:
         raise AudioError(str(exc)) from exc
     finally:

@@ -27,7 +27,18 @@ def test_pcm_to_flac_verifies_frame_count(tmp_path):
     assert flac_total_samples(path) == 6000
 
 
-def test_pcm_to_flac_rejects_short_writes(tmp_path):
+def test_pcm_to_flac_durably_publishes_file(tmp_path, monkeypatch):
+    syncs = []
+    dirs = []
+    monkeypatch.setattr("soundbook.util.audio.os.fsync", lambda fd: syncs.append(fd))
+    monkeypatch.setattr("soundbook.util.audio._fsync_dir", lambda path: dirs.append(path))
+    path = pcm_to_flac(silence_pcm(2400), tmp_path / "durable.flac")
+    assert len(syncs) == 1
+    assert dirs == [tmp_path]
+    assert flac_total_samples(path) == 2400
+
+
+def test_pcm_to_flac_rejects_wrong_sample_count(tmp_path):
     with pytest.raises(AudioError):
         pcm_to_flac(silence_pcm(2400), tmp_path / "bad.flac", sample_rate=24000,
                     channels=1, expected_samples=9999)

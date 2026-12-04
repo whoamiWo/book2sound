@@ -7,7 +7,7 @@ Chinese EPUB → chaptered **M4B** audiobook, as a single resumable CLI.
 - **Chaptering**: nav → nav+hybrid → outline → spine, with a vetoer that rejects implausible cuts and records *why* (see `epub2m4b inspect --json`).
 - **Resumable**: every segment is cached by `sha256(text + synth_fingerprint)`. Interrupt with Ctrl-C / SIGKILL and rerun — finished segments are never redone.
 - **Switch voices for free**: switching back to a previous voice costs zero synthesis.
-- **Chapter-accurate timeline**: START/END computed from integer sample counts, verified against ffprobe within 150 ms.
+- **Chapter-accurate timeline**: START/END computed from integer sample counts, verified against ffprobe within 150 ms at START and 300 ms at END.
 - **Graceful degradation**: DRM/image-only books exit 3; silent loudnorm measurement degrades to "loudnorm off + warning"; per-segment failures exit 2 with `--allow-incomplete` packaging what finished.
 
 ## Install
@@ -37,6 +37,8 @@ epub2m4b cache prune --unused           # remove cache files no longer reference
 
 Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`), `--bitrate`, `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an output belonging to another book). Progress lines include synthesis rate and ETA.
 
+External `ffmpeg`/`ffprobe` commands time out after 3600 seconds by default; set `SOUNDBOOK_FFMPEG_TIMEOUT` (positive seconds) to adjust this bound.
+
 For CPU Kokoro runs, start with `--jobs 1`: on the tested 10-core/20-thread machine it was faster than `--jobs 2` because multi-job mode limits each worker to one torch thread. Re-measure on other hardware; see [benchmarks](docs/benchmarks.md).
 
 Exit codes: **0** success · **1** general error · **2** failed/incomplete segments · **3** unusable input · **4** TTS unavailable · **5** insufficient disk · **130** interrupted.
@@ -54,7 +56,7 @@ Exit codes: **0** success · **1** general error · **2** failed/incomplete segm
 | --- | --- |
 | `fake` | Deterministic silence, for tests/CI (loudnorm auto-disabled) |
 | `kokoro` | Local Kokoro 82M, default voice `zf_xiaobei`, `lang_code` inferred from the voice id (`SOUNDBOOK_KOKORO_VOICE`, `SOUNDBOOK_KOKORO_LANG` override) |
-| `openai_compat` | Any OpenAI-compatible `/v1/audio/speech` endpoint (CosyVoice, …). Env: `SOUNDBOOK_TTS_URL`, `SOUNDBOOK_TTS_MODEL`, `SOUNDBOOK_TTS_VOICE` |
+| `openai_compat` | Any OpenAI-compatible `/v1/audio/speech` endpoint (CosyVoice, …). Env: `SOUNDBOOK_TTS_URL`, `SOUNDBOOK_TTS_MODEL`, `SOUNDBOOK_TTS_VOICE`. Authentication: `SOUNDBOOK_TTS_API_KEY` (preferred) or `OPENAI_API_KEY` |
 
 A failed segment is retried on the next `run` — failure is not sticky.
 

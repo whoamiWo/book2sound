@@ -20,8 +20,5 @@ def ensure_silence(work_dir: str | Path, ms: int, *,
     path = Path(work_dir) / f"silence-{sample_rate}-{ms}ms.flac"
     n_samples = samples_for_ms(ms, sample_rate)
     if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(f".{ms}.tmp.flac")
-        write_silence_flac(tmp, n_samples, sample_rate=sample_rate)
-        tmp.replace(path)
+        write_silence_flac(path, n_samples, sample_rate=sample_rate)
     return path, n_samples

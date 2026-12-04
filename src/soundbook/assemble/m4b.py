@@ -23,7 +23,7 @@ from soundbook.assemble.loudnorm import (
 )
 from soundbook.config import AudioPolicy, artifact_fingerprint
 from soundbook.db import done_segments
-from soundbook.util.atomic import atomic_write_text
+from soundbook.util.atomic import _fsync_dir, atomic_write_text
 from soundbook.util.process import CommandError, run
 
 
@@ -191,7 +191,10 @@ def assemble_m4b(
             title=title,
         )
         run(argv)
+        with open(tmp_name, "rb") as handle:
+            os.fsync(handle.fileno())
         os.replace(tmp_name, out)
+        _fsync_dir(out.parent)
     except CommandError as exc:
         raise RuntimeError(f"ffmpeg failed: {exc}") from exc
     finally:
