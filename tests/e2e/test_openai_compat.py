@@ -50,6 +50,8 @@ def _wav(sample_rate: int = 22050, seconds: float = 0.25, freq: float = 440.0) -
 class _Handler(BaseHTTPRequestHandler):
     requests: list[dict] = []
     authorizations: list[str | None] = []
+    body_bytes: bytes | None = None
+    declared_size: int | None = None
 
     def log_message(self, *args):  # silence test output
         pass
@@ -62,18 +64,24 @@ class _Handler(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length).decode("utf-8"))
         type(self).requests.append(payload)
         type(self).authorizations.append(self.headers.get("Authorization"))
-        body = _wav()
+        body = type(self).body_bytes if type(self).body_bytes is not None else _wav()
         self.send_response(200)
         self.send_header("Content-Type", "audio/wav")
-        self.send_header("Content-Length", str(len(body)))
+        size = type(self).declared_size
+        self.send_header("Content-Length", str(size if size is not None else len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except BrokenPipeError:
+            pass
 
 
 @pytest.fixture()
 def speech_server():
     _Handler.requests = []
     _Handler.authorizations = []
+    _Handler.body_bytes = None
+    _Handler.declared_size = None
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -129,6 +137,49 @@ def test_openai_compat_sends_bearer_auth(speech_server, home, monkeypatch, name,
     backend.synth("测试认证。")
     assert requests
     assert _Handler.authorizations[-1] == expected
+
+
+@need_ffmpeg
+def test_openai_compat_rejects_oversized_stream(home, monkeypatch):
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    class Response:
+        headers = {"Content-Length": "1"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            assert limit == 5
+            return b"12345"
+
+    monkeypatch.setattr("soundbook.tts.openai_compat.urllib.request.urlopen",
+                        lambda *args, **kwargs: Response())
+    monkeypatch.setattr("soundbook.tts.openai_compat.MAX_RESPONSE_BYTES", 4)
+    backend = OpenAICompatBackend(TTSConfig(backend="openai_compat",
+                                            endpoint="http://localhost/v1",
+                                            voice="cosyvoice-zh"))
+    with pytest.raises(RuntimeError, match="response exceeds"):
+        backend.synth("测试一句话。")
+
+
+@need_ffmpeg
+def test_openai_compat_rejects_oversized_response(speech_server, home, monkeypatch):
+    endpoint, _ = speech_server
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    _Handler.body_bytes = b"not wav"
+    _Handler.declared_size = 5
+    monkeypatch.setattr("soundbook.tts.openai_compat.MAX_RESPONSE_BYTES", 4)
+    backend = OpenAICompatBackend(TTSConfig(backend="openai_compat", endpoint=endpoint,
+                                            voice="cosyvoice-zh"))
+    with pytest.raises(RuntimeError, match="response exceeds"):
+        backend.synth("测试一句话。")
 
 
 @need_ffmpeg

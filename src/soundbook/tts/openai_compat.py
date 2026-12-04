@@ -16,6 +16,8 @@ from soundbook.config import TTSConfig
 from soundbook.models import EngineInfo
 from soundbook.util.audio import decode_to_pcm
 
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+
 
 class OpenAICompatBackend:
     def __init__(self, config: TTSConfig | None = None) -> None:
@@ -60,7 +62,18 @@ class OpenAICompatBackend:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.config.timeout_s) as response:
-                body = response.read()
+                declared = response.headers.get("Content-Length")
+                try:
+                    declared_size = int(declared) if declared is not None else None
+                except ValueError:
+                    declared_size = None
+                if declared_size is not None and declared_size > MAX_RESPONSE_BYTES:
+                    raise RuntimeError(
+                        f"TTS response exceeds {MAX_RESPONSE_BYTES // (1024 * 1024)} MiB")
+                body = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise RuntimeError(
+                        f"TTS response exceeds {MAX_RESPONSE_BYTES // (1024 * 1024)} MiB")
         except urllib.error.URLError as exc:
             raise RuntimeError(f"TTS endpoint failed: {exc}") from exc
         pcm = decode_to_pcm(body, sample_rate=24_000, channels=1)
