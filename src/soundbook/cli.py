@@ -88,7 +88,8 @@ def _format_duration(seconds: float) -> str:
 
 
 def _artifact_is_fresh(artifact, sig: str, policies: Policies,
-                       cover_sha256: str | None, *, metadata_sig: str | None = None) -> bool:
+                       cover_sha256: str | None, *, metadata_sig: str | None = None,
+                       file_size: int | None = None) -> bool:
     """True when the existing M4B was built with exactly these options."""
 
     if artifact is None:
@@ -108,6 +109,8 @@ def _artifact_is_fresh(artifact, sig: str, policies: Policies,
         and opts.get("loudnorm_tp") == audio.loudnorm_tp
         and opts.get("loudnorm_lra") == audio.loudnorm_lra
         and opts.get("cover_sha256") == cover_sha256
+        and opts.get("output_size") is not None
+        and opts.get("output_size") == file_size
         and (metadata_sig is None or opts.get("metadata_digest") == metadata_sig)
     )
 
@@ -782,7 +785,8 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                 and output.is_file()
                 and _artifact_is_fresh(artifact, sig, policies,
                                        prepared.book.info.cover_sha256,
-                                       metadata_sig=metadata_sig)):
+                                       metadata_sig=metadata_sig,
+                                       file_size=output.stat().st_size)):
             click.echo(f"up to date: {output}")
         else:
             # Two processes may target the same output for different books;

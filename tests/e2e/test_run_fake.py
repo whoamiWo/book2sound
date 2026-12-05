@@ -489,3 +489,17 @@ def test_legacy_shared_work_files_are_removed_on_run(book_path, home):
         ["run", str(book_path), "--tts", "fake", "-o", str(home / "book.m4b")], home)
     assert result.exit_code == 0, result.output
     assert all(not path.exists() for path in legacy)
+
+
+@need_ffmpeg
+def test_truncated_output_is_rebuilt_not_reported_up_to_date(book_path, home):
+    out = home / "book.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+    full_size = out.stat().st_size
+    out.write_bytes(out.read_bytes()[: full_size // 2])
+
+    again = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert again.exit_code == 0, again.output
+    assert "up to date" not in again.output
+    assert out.stat().st_size == full_size

@@ -353,6 +353,7 @@ def build_artifact(
                 description=book.info.description, language=policies.audio.language,
             ),
             "content_sig": content_signature(db, book.info.book_id),
+            "output_size": Path(result.path).stat().st_size,
         },
     )
     db.commit()

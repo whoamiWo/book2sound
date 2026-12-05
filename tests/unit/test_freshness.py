@@ -25,73 +25,87 @@ def _artifact(**build_opts_overrides):
         "cover_sha256": None,
         "content_sig": "sig",
         "metadata_digest": "meta",
+        "output_size": 4096,
     }
     opts.update(build_opts_overrides)
     return {"output_path": "/x/b.m4b", "build_opts": json.dumps(opts)}
 
 
 def test_fresh_when_everything_matches():
-    assert _artifact_is_fresh(_artifact(), "sig", _policies(), None) is True
+    assert _artifact_is_fresh(_artifact(), "sig", _policies(), None, file_size=4096) is True
 
 
 def test_stale_when_loudnorm_i_changes():
     policies = _policies(loudnorm_i=-14.0)
-    assert _artifact_is_fresh(_artifact(), "sig", policies, None) is False
+    assert _artifact_is_fresh(_artifact(), "sig", policies, None, file_size=4096) is False
 
 
 def test_stale_when_loudnorm_tp_changes():
     policies = _policies(loudnorm_tp=-1.0)
-    assert _artifact_is_fresh(_artifact(), "sig", policies, None) is False
+    assert _artifact_is_fresh(_artifact(), "sig", policies, None, file_size=4096) is False
 
 
 def test_stale_when_loudnorm_lra_changes():
     policies = _policies(loudnorm_lra=7.0)
-    assert _artifact_is_fresh(_artifact(), "sig", policies, None) is False
+    assert _artifact_is_fresh(_artifact(), "sig", policies, None, file_size=4096) is False
 
 
 def test_stale_when_loudnorm_disabled():
     policies = _policies(loudnorm=False)
-    assert _artifact_is_fresh(_artifact(), "sig", policies, None) is False
+    assert _artifact_is_fresh(_artifact(), "sig", policies, None, file_size=4096) is False
 
 
 def test_stale_when_sample_rate_or_channels_change():
     assert _artifact_is_fresh(_artifact(), "sig",
-                              _policies(sample_rate=48000), None) is False
+                              _policies(sample_rate=48000), None, file_size=4096) is False
     assert _artifact_is_fresh(_artifact(), "sig",
-                              _policies(channels=2), None) is False
+                              _policies(channels=2), None, file_size=4096) is False
 
 
 def test_stale_when_language_or_faststart_or_profile_changes():
     policies = _policies()
-    assert _artifact_is_fresh(_artifact(language="eng"), "sig", policies, None) is False
-    assert _artifact_is_fresh(_artifact(faststart=False), "sig", policies, None) is False
+    assert _artifact_is_fresh(_artifact(language="eng"), "sig", policies, None,
+                              file_size=4096) is False
+    assert _artifact_is_fresh(_artifact(faststart=False), "sig", policies, None,
+                              file_size=4096) is False
     assert _artifact_is_fresh(_artifact(aac_profile="aac_he"), "sig",
-                              policies, None) is False
+                              policies, None, file_size=4096) is False
 
 
 def test_stale_when_build_opts_predate_a_field():
     # Artifacts built before a field was recorded must be rebuilt once.
     assert _artifact_is_fresh(_artifact(aac_profile=None), "sig",
-                              _policies(), None) is False
+                              _policies(), None, file_size=4096) is False
 
 
 def test_stale_when_cover_changes():
     policies = _policies()
     assert _artifact_is_fresh(_artifact(cover_sha256="old"), "sig",
-                              policies, "new") is False
-    assert _artifact_is_fresh(_artifact(), "sig", policies, "new") is False
+                              policies, "new", file_size=4096) is False
+    assert _artifact_is_fresh(_artifact(), "sig", policies, "new", file_size=4096) is False
 
 
 def test_stale_when_content_changes():
-    assert _artifact_is_fresh(_artifact(), "other", _policies(), None) is False
+    assert _artifact_is_fresh(_artifact(), "other", _policies(), None, file_size=4096) is False
 
 
 def test_stale_when_metadata_changes():
     assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
-                              metadata_sig="other") is False
+                              metadata_sig="other", file_size=4096) is False
     assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
-                              metadata_sig="meta") is True
+                              metadata_sig="meta", file_size=4096) is True
 
 
 def test_no_artifact_is_stale():
-    assert _artifact_is_fresh(None, "sig", _policies(), None) is False
+    assert _artifact_is_fresh(None, "sig", _policies(), None, file_size=4096) is False
+
+
+def test_stale_when_file_size_changes():
+    assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
+                              file_size=4095) is False
+
+
+def test_stale_when_size_was_never_recorded():
+    # Artifacts written before the size was recorded cannot be trusted.
+    assert _artifact_is_fresh(_artifact(output_size=None), "sig", _policies(), None,
+                              file_size=4096) is False
