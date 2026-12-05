@@ -456,6 +456,8 @@ def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
     config.ensure_dirs()
     if days is None and not unused:
         _fail("nothing to do: pass --older-than DAYS and/or --unused", EXIT_ERROR)
+    if days is not None and days < 0:
+        _fail(f"--older-than must be 0 or more, got {days}", EXIT_ERROR)
     if not dry_run:
         lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
         _acquire_lock(lock, "cannot prune the cache while synthesis is running")
@@ -700,6 +702,12 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                   f"(lock: {lock.lock_file})", EXIT_ERROR)
             return
         _acquire_lock(synthesis_lock, "another synthesis or cache prune is already running")
+        if output.exists() and not overwrite:
+            known = db.execute("SELECT 1 FROM artifacts WHERE output_path=?",
+                               (str(output),)).fetchone()
+            if known is None:
+                _fail(f"{output} already exists and is not recorded as built by "
+                      f"{DIST_NAME}; pass --overwrite to replace it", EXIT_ERROR)
         _cleanup_legacy_work_files()
 
         prepared = prepare(db, book_path, policies,

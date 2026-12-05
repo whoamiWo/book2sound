@@ -503,3 +503,53 @@ def test_truncated_output_is_rebuilt_not_reported_up_to_date(book_path, home):
     assert again.exit_code == 0, again.output
     assert "up to date" not in again.output
     assert out.stat().st_size == full_size
+
+
+@need_ffmpeg
+def test_unowned_existing_output_requires_overwrite(book_path, home):
+    """An existing file we never wrote must not be clobbered silently."""
+
+    notes = home / "notes.txt"
+    notes.write_text("重要的个人笔记")
+
+    blocked = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(notes)], home)
+    assert blocked.exit_code == 1, blocked.output
+    assert "is not recorded as built by" in blocked.output
+    assert notes.read_text() == "重要的个人笔记"
+
+    allowed = _invoke(
+        ["run", str(book_path), "--tts", "fake", "-o", str(notes), "--overwrite"], home)
+    assert allowed.exit_code == 0, allowed.output
+    assert "wrote" in allowed.output
+    assert notes.read_bytes()[:4] != "重要".encode()[:4]
+
+
+@need_ffmpeg
+def test_published_output_without_artifact_record_needs_overwrite(
+        book_path, home, monkeypatch):
+    """A run that wrote the M4B but failed to record it must be resumable."""
+
+    import soundbook.pipeline as pipeline
+
+    out = home / "book.m4b"
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("db failed")
+
+    monkeypatch.setattr(pipeline, "save_artifact", fail)
+    broken = CliRunner().invoke(
+        cli, ["run", str(book_path), "--tts", "fake", "-o", str(out)],
+        env={"SOUNDBOOK_HOME": str(home / "home"),
+             "SOUNDBOOK_CACHE_DIR": str(home / "cache")},
+        catch_exceptions=True)
+    assert broken.exit_code == 1, broken.output
+    assert out.is_file()
+
+    monkeypatch.undo()
+    blocked = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert blocked.exit_code == 1, blocked.output
+    assert "is not recorded as built by" in blocked.output
+
+    allowed = _invoke(
+        ["run", str(book_path), "--tts", "fake", "-o", str(out), "--overwrite"], home)
+    assert allowed.exit_code == 0, allowed.output

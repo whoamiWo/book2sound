@@ -140,3 +140,12 @@ def test_cache_prune_without_options_is_an_error(home):
     result = _invoke(["cache", "prune"], home)
     assert result.exit_code == 1, result.output
     assert "nothing to do" in result.output
+
+
+def test_cache_prune_rejects_negative_older_than(home):
+    cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
+
+    result = _invoke(["cache", "prune", "--older-than", "-5"], home)
+    assert result.exit_code == 1, result.output
+    assert "--older-than must be 0 or more" in result.output
+    assert cached.is_file()
