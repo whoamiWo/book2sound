@@ -201,6 +201,30 @@ def test_invalid_numeric_options_exit_1(book_path, home, option):
 
 
 @need_ffmpeg
+@pytest.mark.parametrize("bitrate", ["abc", "0", "0k", "-1", "64kbps", ".5M"])
+def test_invalid_bitrate_is_rejected_before_synthesis(book_path, home, bitrate):
+    """An unparsable --bitrate must fail before hours of TTS work."""
+
+    result = _invoke(
+        ["run", str(book_path), "--tts", "fake", "--bitrate", bitrate,
+         "-o", str(home / "x.m4b")], home)
+    assert result.exit_code == 1, result.output
+    assert "--bitrate must be a positive AAC bitrate" in result.output
+    assert "synth" not in result.output
+    assert not (home / "x.m4b").exists()
+
+
+@need_ffmpeg
+@pytest.mark.parametrize("bitrate", ["128", "64k", "1.5M"])
+def test_valid_bitrate_is_accepted(book_path, home, bitrate):
+    result = _invoke(
+        ["run", str(book_path), "--tts", "fake", "--bitrate", bitrate,
+         "-o", str(home / "x.m4b")], home)
+    assert result.exit_code == 0, result.output
+    assert "wrote" in result.output
+
+
+@need_ffmpeg
 def test_loudnorm_on_silence_is_skipped_with_warning(book_path, home):
     """Plan §3.1: two-pass loudnorm on silence must degrade, not crash."""
 

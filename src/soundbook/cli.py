@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import time
 from dataclasses import replace
@@ -623,13 +624,22 @@ def _cleanup_legacy_work_files() -> None:
                 pass
 
 
-def _validate_run_options(rate: float, jobs: int, max_retries: int) -> None:
+def _validate_run_options(rate: float, jobs: int, max_retries: int,
+                         bitrate: str | None = None) -> None:
     if not math.isfinite(rate) or rate <= 0:
         _fail(f"--rate must be positive, got {rate}", EXIT_ERROR)
     if jobs < 1:
         _fail(f"--jobs must be at least 1, got {jobs}", EXIT_ERROR)
     if max_retries < 1:
         _fail(f"--max-retries must be at least 1, got {max_retries}", EXIT_ERROR)
+    if bitrate is not None and not _valid_bitrate(bitrate):
+        _fail(f"--bitrate must be a positive AAC bitrate such as 64k or 1.5M, "
+              f"got {bitrate}", EXIT_ERROR)
+
+
+def _valid_bitrate(value: str) -> bool:
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([kKmM]?)", value.strip())
+    return match is not None and float(match.group(1)) > 0
 
 
 @cli.command()
@@ -665,7 +675,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
         raise SystemExit(EXIT_ERROR)
     for line in warn:
         click.echo(f"WARN {line}", err=True)
-    _validate_run_options(rate, jobs, max_retries)
+    _validate_run_options(rate, jobs, max_retries, bitrate)
 
     policies = _policies(bitrate, not no_loudnorm, not no_speak_titles)
     tts_config = TTSConfig(backend=tts_name, voice=voice, rate=rate, jobs=jobs,
