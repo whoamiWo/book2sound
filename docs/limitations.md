@@ -51,6 +51,8 @@
 - `work/<book_id>/` 是每本书的封装临时目录，成功后自动删除；启动 `run` 时也会清理旧版本
   留在共享 `work/` 根目录的临时文件。
 - 书级锁 = `SOUNDBOOK_HOME/locks/<book_id>.lock`，在写库前非阻塞获取；两个进程同时跑同一本书时第二个以退出码 1 明确报错。
+- 全局合成锁 = `SOUNDBOOK_HOME/locks/synthesis.lock`，`run` 全程持有；因此不同书也不并行，
+  `cache prune` 与 `cache verify --prune` 期间会拒绝启动 `run`（退出码 1）。只读查询不受影响。
 - 中断（SIGKILL）后已 `done` 的段不会丢；运行中的段在下次 `run` 时重做。
 
 ## 封装侧
@@ -71,6 +73,9 @@
   粗略阈值误伤。
 - 输出文件按规范化绝对路径加锁；不同书籍若尝试覆盖同一已有 artifact 会被拒绝，需显式
   `--overwrite`。同一 EPUB 修改后重新运行属于正常流程，会允许替换旧 artifact。
+- 输出路径上已存在、且数据库没有对应 artifact 记录的文件（例如用户自己的 `notes.txt`）
+  一律拒绝覆盖，需显式 `--overwrite`。上一轮封装成功但入库失败时也属于这种情况：
+  M4B 已完整生成但未入库，重跑需一次 `--overwrite`。
 - 数据库使用 SQLite `PRAGMA user_version` 管理 schema 迁移；连接旧版本数据库时自动执行已注册迁移。
 - 本实现不处理"同一本书多版本输出"的并发写，仅依赖输出文件的原子 rename。
 

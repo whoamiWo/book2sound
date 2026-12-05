@@ -288,3 +288,31 @@ v5 计划 §3.9 把 spike 3 降级为安装检查：`soundfile` 不可用则段�
 - **版本**：`PIPELINE_VERSION` 不变（分段与缓存键不受影响），包版本升 `0.4.0`。
   回归测试：`test_metadata_fields_are_loaded_from_epub`、`test_ffmeta_includes_book_metadata_and_escapes_values`、
   `test_audiobook_tags_are_written`、`test_status_json`、`test_inspect_json`（新增 `text_fingerprint` 断言）。
+
+## ADR-027 审计修复：全局合成锁、取消语义与产物新鲜度按文件大小校验
+
+2026-12-05。0.4.0 的运行时审计（真实并发复现）发现三类问题：状态回退、缓存被并发清理、
+产物被截断仍判为"最新"。
+
+- **全局合成锁**：`cache prune` / `cache verify --prune` 依据"数据库未引用"删除 FLAC，而
+  worker 写完 FLAC 到主线程 `mark_done` 之间存在窗口，剪枝会删掉正在使用的文件。现在
+  `run` 在书级锁之后、写库之前非阻塞获取 `locks/synthesis.lock` 并持有到封装结束；剪枝与
+  `--prune` 校验同样需要该锁，拿不到就以退出码 1 报错。**这取代了 ADR-025 的"不同书可同时
+  运行"**：不同书现在串行，代价换来"删除中的文件一定不在使用中"的强保证。只读查询
+  （`status`/`inspect`/`cache size`/`--dry-run`）不受影响，`inspect` 改为与 `run` 共享书级锁。
+- **取消语义**：`synthesize` 原先 `shutdown(wait=False)` 后直接返回，CLI 随即释放书级锁，
+  旧 worker 仍在写缓存，第二个进程进来会与之并发。现在用 `threading.Event` 作为取消标记，
+  异常路径 `shutdown(wait=True, cancel_futures=True)`，等运行中的 worker 结束后再抛出。
+  已在运行的 TTS 请求无法被 Python 中断，因此中断的代价是"等当前段跑完"。
+- **产物新鲜度**：`build_opts` 记录 `output_size`，`_artifact_is_fresh` 除指纹外还比较磁盘上
+  文件大小；截断/被外部改写的 M4B 不再被判为最新。旧 artifact 无 `output_size`，首次 `run`
+  重新封装一次。
+- **输出保护**：`-o` 指向输入 EPUB（含软链接）直接拒绝；输出路径上已存在但数据库无 artifact
+  记录的文件（例如用户自己的 `notes.txt`）必须显式 `--overwrite`。
+- **其他**：`--rate` 要求有限正数；远程 TTS 响应限制 64 MiB；`SOUNDBOOK_TTS_API_KEY` /
+  `OPENAI_API_KEY` 以 `Authorization: Bearer` 发送；ffmpeg 子进程默认 3600 s 超时
+  （`SOUNDBOOK_FFMPEG_TIMEOUT`）；不可读输入统一退出码 3；FLAC 落盘 fsync 后才入库。
+  回归测试：`test_run_never_overwrites_input_epub`、`test_unowned_existing_output_requires_overwrite`、
+  `test_interruption_waits_for_running_workers`、`test_cache_deletion_is_blocked_during_synthesis`、
+  `test_truncated_output_is_rebuilt`、`test_measure_treats_a_timeout_as_unusable`、
+  `test_cache_prune_rejects_negative_older_than`。

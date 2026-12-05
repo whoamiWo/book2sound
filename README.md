@@ -35,7 +35,8 @@ epub2m4b cache verify --prune           # remove corrupt cached segments
 epub2m4b cache prune --unused           # remove cache files no longer referenced
 ```
 
-Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`), `--bitrate`, `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an output belonging to another book). Progress lines include synthesis rate and ETA.
+Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`), `--bitrate`, `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an existing output file that `run` does not
+own: another book's artifact, or a file it never recorded). Progress lines include synthesis rate and ETA.
 
 External `ffmpeg`/`ffprobe` commands time out after 3600 seconds by default; set `SOUNDBOOK_FFMPEG_TIMEOUT` (positive seconds) to adjust this bound.
 
