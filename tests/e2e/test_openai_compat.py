@@ -204,6 +204,20 @@ def test_openai_compat_rejects_malformed_endpoint(home, endpoint):
     assert not (home / "bad.m4b").exists()
 
 
+def test_openai_compat_empty_endpoint_is_rejected(home, monkeypatch):
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    monkeypatch.delenv("SOUNDBOOK_TTS_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    with pytest.raises(ValueError, match="must not be empty"):
+        OpenAICompatBackend(TTSConfig(backend="openai_compat", endpoint=""))
+
+    monkeypatch.setenv("SOUNDBOOK_TTS_URL", "")
+    with pytest.raises(ValueError, match="must not be empty"):
+        OpenAICompatBackend(TTSConfig(backend="openai_compat"))
+
+
 @need_ffmpeg
 def test_openai_compat_full_run(speech_server, home):
     endpoint, requests = speech_server

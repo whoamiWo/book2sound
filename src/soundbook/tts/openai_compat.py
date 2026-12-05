@@ -23,12 +23,17 @@ MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 class OpenAICompatBackend:
     def __init__(self, config: TTSConfig | None = None) -> None:
         self.config = config or TTSConfig()
-        self.endpoint = (
-            self.config.endpoint
-            or os.environ.get("SOUNDBOOK_TTS_URL")
-            or os.environ.get("OPENAI_BASE_URL")
-            or "http://127.0.0.1:8000/v1"
-        ).rstrip("/")
+        configured_endpoint = next(
+            (value for value in (
+                self.config.endpoint,
+                os.environ.get("SOUNDBOOK_TTS_URL"),
+                os.environ.get("OPENAI_BASE_URL"),
+            ) if value is not None),
+            None,
+        )
+        self.endpoint = (configured_endpoint or "http://127.0.0.1:8000/v1").rstrip("/")
+        if configured_endpoint is not None and not configured_endpoint.strip():
+            raise ValueError("TTS endpoint must not be empty")
         parts = urllib.parse.urlsplit(self.endpoint)
         if parts.scheme not in {"http", "https"} or not parts.netloc:
             raise ValueError(
