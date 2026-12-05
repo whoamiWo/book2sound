@@ -59,6 +59,7 @@ def test_cache_size_verify_and_prune(book_path, home):
     pruned = _invoke(["cache", "verify", "--prune"], home)
     assert pruned.exit_code == 0, pruned.output
     assert not corrupt.is_file()
+    assert not corrupt.parent.exists(), "empty shards must be removed with corrupt FLACs"
     assert orphan.is_file()
 
     prune = _invoke(["cache", "prune", "--unused"], home)

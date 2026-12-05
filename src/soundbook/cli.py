@@ -629,6 +629,11 @@ def cache_verify(prune: bool) -> None:
                     failed += 1
                     click.echo(f"could not delete {path}: {exc}", err=True)
             click.echo(f"deleted {deleted} corrupt file(s)")
+            for shard in config.cache_dir().glob("??"):
+                try:
+                    shard.rmdir()
+                except OSError:
+                    pass
             if failed:
                 _fail(f"could not delete {failed} corrupt file(s)", EXIT_ERROR)
     finally:
