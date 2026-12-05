@@ -62,7 +62,9 @@ def validate_measurement(params: dict[str, float] | None) -> tuple[bool, str]:
 def measure(concat_list: str | Path, audio: AudioPolicy) -> dict[str, float] | None:
     try:
         result = run(build_measure_argv(concat_list, audio), check=False)
-    except OSError:
+    except (OSError, RuntimeError):
+        # A missing binary or a timed-out measurement means "unusable", not
+        # fatal: packaging continues without loudnorm and records a warning.
         return None
     if result.returncode != 0:
         return None

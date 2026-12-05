@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from soundbook.assemble.loudnorm import (
     loudnorm_filter,
+    measure,
     parse_measurement,
     validate_measurement,
 )
@@ -70,3 +71,19 @@ def test_filter_resamples_to_the_policy_sample_rate():
 def test_filter_explicit_rate_overrides_the_policy():
     text = loudnorm_filter(PARAMS, AudioPolicy(sample_rate=48_000), out_sample_rate=16_000)
     assert text.endswith("aresample=16000:first_pts=0")
+
+
+def test_measure_treats_a_timeout_as_unusable(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("command timed out after 3600s: ffmpeg")
+
+    monkeypatch.setattr("soundbook.assemble.loudnorm.run", boom)
+    assert measure("concat.txt", AudioPolicy()) is None
+
+
+def test_measure_treats_a_missing_binary_as_unusable(monkeypatch):
+    def boom(*args, **kwargs):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr("soundbook.assemble.loudnorm.run", boom)
+    assert measure("concat.txt", AudioPolicy()) is None
