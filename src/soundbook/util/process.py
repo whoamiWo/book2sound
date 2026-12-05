@@ -6,6 +6,7 @@ shell, so Chinese book titles and paths with spaces or colons are safe.
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 from dataclasses import dataclass
@@ -38,9 +39,12 @@ class CommandError(RuntimeError):
 
 
 def run(argv: list[str], *, stdin: bytes | None = None, check: bool = True) -> CommandResult:
-    timeout = float(os.environ.get("SOUNDBOOK_FFMPEG_TIMEOUT", "3600"))
-    if timeout <= 0:
-        raise ValueError("SOUNDBOOK_FFMPEG_TIMEOUT must be positive")
+    try:
+        timeout = float(os.environ.get("SOUNDBOOK_FFMPEG_TIMEOUT", "3600"))
+    except ValueError as exc:
+        raise ValueError("SOUNDBOOK_FFMPEG_TIMEOUT must be a finite positive number") from exc
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("SOUNDBOOK_FFMPEG_TIMEOUT must be a finite positive number")
     try:
         proc = subprocess.run(
             argv,

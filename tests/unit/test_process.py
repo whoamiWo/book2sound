@@ -14,6 +14,7 @@ def test_command_timeout_is_bounded_and_clear(monkeypatch):
 
 
 def test_command_timeout_must_be_positive(monkeypatch):
-    monkeypatch.setenv("SOUNDBOOK_FFMPEG_TIMEOUT", "0")
-    with pytest.raises(ValueError, match="must be positive"):
-        run([sys.executable, "-c", "pass"])
+    for value in ("0", "-1", "nan", "inf", "abc"):
+        monkeypatch.setenv("SOUNDBOOK_FFMPEG_TIMEOUT", value)
+        with pytest.raises(ValueError, match="must be a finite positive number"):
+            run([sys.executable, "-c", "pass"])
