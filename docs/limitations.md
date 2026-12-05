@@ -45,11 +45,14 @@
 - 段缓存键 = `sha256(text + NUL + synth_fingerprint)`；`synth_fingerprint` 包含 backend / model_id / model_version / voice / rate / sample_rate / AUDIO_FORMAT_VERSION。
 - 已存在的缓存 FLAC 直接复用，所以"换 voice 再换回来"是零合成；但上一次运行覆盖过输出文件时会重新封装一次。
 - 段文件丢失或采样数不符 → 该段自动回到 `pending`。
+- `status` 会标出 artifact 文件已被删除的情况（文本 `MISSING`，JSON `output.missing`），
+  此时重跑会重新封装而不是报"最新"。
 - `cache size` 查看缓存占用；`cache verify [--prune]` 检查/删除损坏 FLAC；`cache prune --unused`
   清理当前数据库不再引用的段文件；`--older-than DAYS` 按修改时间清理，支持 `--dry-run`。
   缓存是内容寻址的，多个 `SOUNDBOOK_HOME` 共用缓存时不要使用 `--unused`。
 - `work/<book_id>/` 是每本书的封装临时目录，成功后自动删除；启动 `run` 时也会清理旧版本
-  留在共享 `work/` 根目录的临时文件。
+  留在共享 `work/` 根目录的临时文件。失败或 SIGKILL 留下的目录会一直保留（用于排查），
+  `cache size` 会显示其占用，`cache prune-work [--dry-run]` 才会真正删除（需持有全局合成锁）。
 - 书级锁 = `SOUNDBOOK_HOME/locks/<book_id>.lock`，在写库前非阻塞获取；两个进程同时跑同一本书时第二个以退出码 1 明确报错。
 - 全局合成锁 = `SOUNDBOOK_HOME/locks/synthesis.lock`，`run` 全程持有；因此不同书也不并行，
   `cache prune` 与 `cache verify --prune` 期间会拒绝启动 `run`（退出码 1）。只读查询不受影响。
