@@ -183,6 +183,28 @@ def test_openai_compat_rejects_oversized_response(speech_server, home, monkeypat
 
 
 @need_ffmpeg
+@pytest.mark.parametrize("endpoint", ["notaurl", "127.0.0.1:8000/v1", "ftp://host/v1",
+                                     "http://"])
+def test_openai_compat_rejects_malformed_endpoint(home, endpoint):
+    """A bad --endpoint must fail as 'engine unavailable' before synthesis."""
+
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    with pytest.raises(ValueError, match="must be an http\\(s\\) URL"):
+        OpenAICompatBackend(TTSConfig(backend="openai_compat", endpoint=endpoint))
+
+    from helpers import Chapter, make_epub
+
+    book = make_epub(home / "bad-endpoint.epub", [Chapter("第1章", [LONG])])
+    result = _invoke(["run", str(book), "--tts", "openai_compat",
+                      "--endpoint", endpoint, "-o", str(home / "bad.m4b")], home)
+    assert result.exit_code == 4, result.output
+    assert "TTS endpoint must be an http(s) URL" in result.output
+    assert not (home / "bad.m4b").exists()
+
+
+@need_ffmpeg
 def test_openai_compat_full_run(speech_server, home):
     endpoint, requests = speech_server
     from helpers import Chapter, make_epub

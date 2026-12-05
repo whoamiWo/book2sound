@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from soundbook.config import TTSConfig
@@ -28,6 +29,10 @@ class OpenAICompatBackend:
             or os.environ.get("OPENAI_BASE_URL")
             or "http://127.0.0.1:8000/v1"
         ).rstrip("/")
+        parts = urllib.parse.urlsplit(self.endpoint)
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            raise ValueError(
+                f"TTS endpoint must be an http(s) URL, got {self.endpoint!r}")
         self.model = os.environ.get("SOUNDBOOK_TTS_MODEL", "tts-1")
         self.voice = self.config.voice or os.environ.get("SOUNDBOOK_TTS_VOICE", "alloy")
 
@@ -75,6 +80,8 @@ class OpenAICompatBackend:
                     raise RuntimeError(
                         f"TTS response exceeds {MAX_RESPONSE_BYTES // (1024 * 1024)} MiB")
         except urllib.error.URLError as exc:
+            raise RuntimeError(f"TTS endpoint failed: {exc}") from exc
+        except ValueError as exc:
             raise RuntimeError(f"TTS endpoint failed: {exc}") from exc
         pcm = decode_to_pcm(body, sample_rate=24_000, channels=1)
         if not pcm:
