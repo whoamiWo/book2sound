@@ -340,6 +340,9 @@ def status(book: str | None, as_json: bool) -> None:
             click.echo(f"  output:   {artifact['output_path']} "
                        f"({artifact['duration_ms'] / 1000 / 60:.1f} min, "
                        f"{artifact['chapter_count']} chapters)")
+            if not Path(artifact["output_path"]).is_file():
+                click.echo("  MISSING:  the output file was deleted; rerun to rebuild it",
+                           err=True)
         chapters = get_chapters(db, book_id)
         if chapters:
             chars = sum(c["char_count"] for c in chapters)
@@ -396,6 +399,7 @@ def _status_payload(db, book: str | None) -> dict:
                 "duration_ms": artifact["duration_ms"],
                 "chapter_count": artifact["chapter_count"],
                 "created_at": artifact["created_at"],
+                "missing": not Path(artifact["output_path"]).is_file(),
             }
         return payload
 
@@ -443,6 +447,36 @@ def cache_size() -> None:
     if files:
         oldest = min(f.stat().st_mtime for f in files)
         click.echo(f"  oldest: {time.strftime('%Y-%m-%d', time.localtime(oldest))}")
+    work_dirs, work_bytes = _work_leftovers()
+    if work_dirs:
+        click.echo(f"work leftovers: {len(work_dirs)} dir(s), {_human_size(work_bytes)} "
+                   f"(`{DIST_NAME} cache prune-work` drops them)")
+
+
+def _human_size(n: int) -> str:
+    if n >= 1e9:
+        return f"{n / 1e9:.2f} GB"
+    if n >= 1e6:
+        return f"{n / 1e6:.1f} MB"
+    return f"{n / 1024:.0f} KB"
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    for child in path.rglob("*"):
+        try:
+            total += child.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _work_leftovers() -> tuple[list[Path], int]:
+    root = config.work_dir()
+    if not root.is_dir():
+        return [], 0
+    dirs = [path for path in root.iterdir() if path.is_dir()]
+    return dirs, sum(_dir_size(path) for path in dirs)
 
 
 @cache.command("prune")
@@ -516,6 +550,41 @@ def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
     finally:
         if not dry_run:
             lock.release()
+
+
+@cache.command("prune-work")
+@click.option("--dry-run", is_flag=True, help="report without deleting")
+def cache_prune_work(dry_run: bool) -> None:
+    """Delete leftover per-book packaging directories under work/."""
+
+    config.ensure_dirs()
+    lock = None
+    if not dry_run:
+        lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+        _acquire_lock(lock, "cannot clean work dirs while synthesis is running")
+    removed = 0
+    freed = 0
+    failed = 0
+    try:
+        dirs, _ = _work_leftovers()
+        for path in dirs:
+            size = _dir_size(path)
+            if not dry_run:
+                try:
+                    shutil.rmtree(path)
+                except OSError as exc:
+                    failed += 1
+                    click.echo(f"could not delete {path}: {exc}", err=True)
+                    continue
+            removed += 1
+            freed += size
+    finally:
+        if lock is not None and lock.is_locked:
+            lock.release()
+    verb = "would remove" if dry_run else "removed"
+    click.echo(f"{verb} {removed} work dir(s), freeing {_human_size(freed)}")
+    if failed:
+        _fail(f"could not delete {failed} work dir(s)", EXIT_ERROR)
 
 
 @cache.command("verify")

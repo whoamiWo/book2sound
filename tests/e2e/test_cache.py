@@ -110,6 +110,49 @@ def test_cache_deletion_is_blocked_during_synthesis(home):
     assert cached.is_file()
 
 
+def test_prune_work_drops_leftover_directories(home):
+    work = home / "home" / "work" / "deadbook"
+    work.mkdir(parents=True)
+    (work / "concat.txt").write_text("x" * 2000)
+
+    sized = _invoke(["cache", "size"], home)
+    assert sized.exit_code == 0, sized.output
+    assert "work leftovers: 1 dir(s)" in sized.output
+
+    dry = _invoke(["cache", "prune-work", "--dry-run"], home)
+    assert dry.exit_code == 0, dry.output
+    assert "would remove 1 work dir(s)" in dry.output
+    assert (work / "concat.txt").is_file()
+
+    real = _invoke(["cache", "prune-work"], home)
+    assert real.exit_code == 0, real.output
+    assert "removed 1 work dir(s)" in real.output
+    assert not work.exists()
+    assert "work leftovers" not in _invoke(["cache", "size"], home).output
+
+
+def test_prune_work_is_blocked_during_synthesis(home):
+    from filelock import FileLock
+
+    locks = home / "home" / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    work = home / "home" / "work" / "deadbook"
+    work.mkdir(parents=True)
+    (work / "concat.txt").write_text("x")
+    lock = FileLock(str(locks / "synthesis.lock"))
+    lock.acquire(timeout=0)
+    try:
+        blocked = _invoke(["cache", "prune-work"], home)
+        dry_run = _invoke(["cache", "prune-work", "--dry-run"], home)
+    finally:
+        lock.release()
+
+    assert blocked.exit_code == 1, blocked.output
+    assert "while synthesis is running" in blocked.output
+    assert dry_run.exit_code == 0, dry_run.output
+    assert work.is_dir()
+
+
 def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
 

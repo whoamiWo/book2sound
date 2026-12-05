@@ -311,6 +311,31 @@ def test_status_on_missing_file_exits_3_with_a_message(home):
     assert "cannot read" in result.output
 
 
+@need_ffmpeg
+def test_status_reports_a_deleted_output(book_path, home):
+    """A recorded artifact whose file vanished must not look healthy."""
+
+    import json
+
+    out = home / "book.m4b"
+    built = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert built.exit_code == 0, built.output
+    out.unlink()
+
+    text = _invoke(["status", str(book_path)], home)
+    assert text.exit_code == 0, text.output
+    assert "MISSING" in text.output
+
+    payload = json.loads(_invoke(["status", str(book_path), "--json"], home).output)
+    assert payload["output"]["missing"] is True
+
+    rebuilt = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert rebuilt.exit_code == 0, rebuilt.output
+    assert "up to date" not in rebuilt.output
+    assert json.loads(
+        _invoke(["status", str(book_path), "--json"], home).output)["output"]["missing"] is False
+
+
 def test_doctor_low_space_is_advisory(home, monkeypatch):
     """Small free space must warn, not fail doctor: the preflight is authoritative."""
 
