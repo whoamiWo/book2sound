@@ -10,6 +10,7 @@ import json
 import math
 import re
 import shutil
+import sqlite3
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -212,7 +213,7 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
 
     config.ensure_dirs()
     policies = Policies()
-    db = connect(config.db_path())
+    db = _open_db()
     lock = None
     try:
         lock = FileLock(str(config.locks_dir() / f"{book_id_from_path(book)}.lock"))
@@ -306,6 +307,20 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
 # --------------------------------------------------------------------------
 
 
+def _open_db():
+    try:
+        return connect(config.db_path())
+    except sqlite3.DatabaseError as exc:
+        _fail(f"cannot read state database: {exc}", EXIT_ERROR)
+
+
+def _path_missing(path: str | Path) -> bool:
+    try:
+        return not Path(path).is_file()
+    except OSError:
+        return True
+
+
 @cli.command()
 @click.argument("book", required=False, type=click.Path(dir_okay=False))
 @click.option("--json", "as_json", is_flag=True, help="machine-readable output")
@@ -313,70 +328,70 @@ def status(book: str | None, as_json: bool) -> None:
     """Show the state of one book, or of the whole library."""
 
     config.ensure_dirs()
-    db = connect(config.db_path())
+    db = _open_db()
     if as_json:
         try:
             payload = _status_payload(db, book)
         except UnusableBook as exc:
             _fail(f"cannot use {book}: {exc}", EXIT_INPUT)
             return
+        except sqlite3.DatabaseError as exc:
+            _fail(f"cannot read state database: {exc}", EXIT_ERROR)
+            return
+        finally:
+            db.close()
         click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
-        db.close()
         return
-    if book:
-        from soundbook.util.hashing import sha256_file
-
-        try:
-            book_id = sha256_file(Path(book).expanduser())
-        except OSError as exc:
-            _fail(f"cannot read {book}: {exc}", EXIT_INPUT)
-            return
-        row = db.execute("SELECT * FROM books WHERE book_id=?", (book_id,)).fetchone()
-        if row is None:
-            _fail(f"not in the database yet: {book}", EXIT_ERROR)
-            return
-        counts = segment_counts(db, book_id)
-        click.echo(f"{row['title']}  [{row['status']}]  {row['n_chapters']} chapters  "
-                   f"strategy={row['strategy']}")
-        click.echo("  segments: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
-        artifact = get_artifact(db, book_id)
-        if artifact:
-            click.echo(f"  output:   {artifact['output_path']} "
-                       f"({artifact['duration_ms'] / 1000 / 60:.1f} min, "
-                       f"{artifact['chapter_count']} chapters)")
-            if _path_missing(artifact["output_path"]):
-                click.echo("  MISSING:  the output file was deleted; rerun to rebuild it",
-                           err=True)
-        chapters = get_chapters(db, book_id)
-        if chapters:
-            chars = sum(c["char_count"] for c in chapters)
-            duration = (artifact["duration_ms"] / 1000) if artifact else 0
-            click.echo(f"  chars:    {chars}")
-            if duration > 0:
-                click.echo(f"  chars/s:  {chars / duration:.1f}")
-        failed = failed_segments(db, book_id)
-        for row_seg in failed[:10]:
-            click.echo(f"  FAILED c{row_seg['chapter_idx']} #{row_seg['seg_idx']}: "
-                       f"{row_seg['error']}", err=True)
-        return
-
-    rows = db.execute("SELECT * FROM books ORDER BY updated_at DESC").fetchall()
-    if not rows:
-        click.echo("no books yet — run `epub2m4b inspect <book.epub>`")
-        return
-    for row in rows:
-        counts = segment_counts(db, row["book_id"])
-        total = sum(counts.values())
-        done = counts.get("done", 0)
-        click.echo(f"{row['book_id'][:12]}  {row['status']:<8} {done}/{total:<6} "
-                   f"{row['n_chapters']:>4} ch  {row['title'][:40]}")
-
-
-def _path_missing(path: str | Path) -> bool:
     try:
-        return not Path(path).exists()
-    except OSError:
-        return True
+        if book:
+            from soundbook.util.hashing import sha256_file
+
+            try:
+                book_id = sha256_file(Path(book).expanduser())
+            except OSError as exc:
+                _fail(f"cannot read {book}: {exc}", EXIT_INPUT)
+            row = db.execute("SELECT * FROM books WHERE book_id=?", (book_id,)).fetchone()
+            if row is None:
+                _fail(f"not in the database yet: {book}", EXIT_ERROR)
+            counts = segment_counts(db, book_id)
+            click.echo(f"{row['title']}  [{row['status']}]  {row['n_chapters']} chapters  "
+                       f"strategy={row['strategy']}")
+            click.echo("  segments: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+            artifact = get_artifact(db, book_id)
+            if artifact:
+                click.echo(f"  output:   {artifact['output_path']} "
+                           f"({artifact['duration_ms'] / 1000 / 60:.1f} min, "
+                           f"{artifact['chapter_count']} chapters)")
+                if _path_missing(artifact["output_path"]):
+                    click.echo("  MISSING:  the output file was deleted; rerun to rebuild it",
+                               err=True)
+            chapters = get_chapters(db, book_id)
+            if chapters:
+                chars = sum(c["char_count"] for c in chapters)
+                duration = (artifact["duration_ms"] / 1000) if artifact else 0
+                click.echo(f"  chars:    {chars}")
+                if duration > 0:
+                    click.echo(f"  chars/s:  {chars / duration:.1f}")
+            failed = failed_segments(db, book_id)
+            for row_seg in failed[:10]:
+                click.echo(f"  FAILED c{row_seg['chapter_idx']} #{row_seg['seg_idx']}: "
+                           f"{row_seg['error']}", err=True)
+            return
+
+        rows = db.execute("SELECT * FROM books ORDER BY updated_at DESC").fetchall()
+        if not rows:
+            click.echo("no books yet — run `epub2m4b inspect <book.epub>`")
+            return
+        for row in rows:
+            counts = segment_counts(db, row["book_id"])
+            total = sum(counts.values())
+            done = counts.get("done", 0)
+            click.echo(f"{row['book_id'][:12]}  {row['status']:<8} {done}/{total:<6} "
+                       f"{row['n_chapters']:>4} ch  {row['title'][:40]}")
+    except sqlite3.DatabaseError as exc:
+        _fail(f"cannot read state database: {exc}", EXIT_ERROR)
+    finally:
+        db.close()
 
 
 def _status_payload(db, book: str | None) -> dict:
@@ -517,7 +532,7 @@ def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
     referenced: set[str] = set()
     try:
         if unused:
-            db = connect(config.db_path())
+            db = _open_db()
             try:
                 referenced = {
                     row["audio_path"]
@@ -784,7 +799,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
     book_id = None
     lock = None
     synthesis_lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
-    db = connect(config.db_path())
+    db = _open_db()
 
     try:
         from soundbook.tts.base import make_backend

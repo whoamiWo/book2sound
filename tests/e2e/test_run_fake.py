@@ -581,14 +581,25 @@ def test_status_reports_unreadable_output_as_missing(book_path, home, monkeypatc
     built = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
     assert built.exit_code == 0, built.output
 
-    real_exists = pathlib.Path.exists
+    real_is_file = pathlib.Path.is_file
 
     def deny(self):
         if self.suffix == ".m4b":
             raise PermissionError("synthetic denial")
-        return real_exists(self)
+        return real_is_file(self)
 
-    monkeypatch.setattr(pathlib.Path, "exists", deny)
+    monkeypatch.setattr(pathlib.Path, "is_file", deny)
+    result = _invoke(["status", str(book_path)], home)
+    assert result.exit_code == 0, result.output
+    assert "MISSING" in result.output
+
+
+def test_status_reports_directory_output_as_missing(book_path, home):
+    out = home / "book.m4b"
+    built = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert built.exit_code == 0, built.output
+    out.unlink()
+    out.mkdir()
     result = _invoke(["status", str(book_path)], home)
     assert result.exit_code == 0, result.output
     assert "MISSING" in result.output

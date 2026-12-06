@@ -182,6 +182,41 @@ def test_prune_work_ignores_symlinked_directories(home):
     assert (work / "deadbook").is_symlink()
 
 
+def test_corrupt_state_database_is_reported_cleanly(home):
+    (home / "home").mkdir(parents=True, exist_ok=True)
+    (home / "home" / "state.sqlite").write_text("not sqlite")
+    for args in (["status", "--json"], ["cache", "prune", "--unused"]):
+        result = _invoke(args, home)
+        assert result.exit_code == 1, result.output
+        assert "cannot read state database" in result.output
+
+
+def test_status_closes_database_when_book_is_unknown(book_path, home, monkeypatch):
+    closed = []
+    from soundbook import db as db_module
+
+    original = db_module.connect
+
+    class TrackedConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def close(self):
+            closed.append(True)
+            self.connection.close()
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    def tracked(*args):
+        return TrackedConnection(original(*args))
+
+    monkeypatch.setattr("soundbook.cli.connect", tracked)
+    result = _invoke(["status", str(book_path)], home)
+    assert result.exit_code == 1, result.output
+    assert closed
+
+
 def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
 
