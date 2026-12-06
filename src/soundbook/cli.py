@@ -47,6 +47,7 @@ from soundbook.pipeline import (
 )
 from soundbook.tts.base import synth_fingerprint_for
 from soundbook.util.disk import InsufficientSpace
+from soundbook.util.hashing import sha256_file
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -90,7 +91,8 @@ def _format_duration(seconds: float) -> str:
 
 def _artifact_is_fresh(artifact, sig: str, policies: Policies,
                        cover_sha256: str | None, *, metadata_sig: str | None = None,
-                       file_size: int | None = None) -> bool:
+                       file_size: int | None = None,
+                       file_sha256: str | None = None) -> bool:
     """True when the existing M4B was built with exactly these options."""
 
     if artifact is None:
@@ -112,6 +114,8 @@ def _artifact_is_fresh(artifact, sig: str, policies: Policies,
         and opts.get("cover_sha256") == cover_sha256
         and opts.get("output_size") is not None
         and opts.get("output_size") == file_size
+        and opts.get("output_sha256") is not None
+        and opts.get("output_sha256") == file_sha256
         and (metadata_sig is None or opts.get("metadata_digest") == metadata_sig)
     )
 
@@ -427,7 +431,14 @@ def _cache_files() -> list[Path]:
     root = config.cache_dir()
     if not root.is_dir():
         return []
-    return sorted(root.rglob("*.flac"))
+    files: list[Path] = []
+    for path in root.glob("??/*.flac"):
+        try:
+            if path.is_file():
+                files.append(path)
+        except OSError:
+            continue
+    return sorted(files)
 
 
 @cli.group()
@@ -475,7 +486,7 @@ def _work_leftovers() -> tuple[list[Path], int]:
     root = config.work_dir()
     if not root.is_dir():
         return [], 0
-    dirs = [path for path in root.iterdir() if path.is_dir()]
+    dirs = [path for path in root.iterdir() if path.is_dir() and not path.is_symlink()]
     return dirs, sum(_dir_size(path) for path in dirs)
 
 
@@ -713,7 +724,11 @@ def _validate_run_options(rate: float, jobs: int, max_retries: int,
 
 def _valid_bitrate(value: str) -> bool:
     match = re.fullmatch(r"(\d+(?:\.\d+)?)([kKmM]?)", value.strip())
-    return match is not None and float(match.group(1)) > 0
+    if match is None:
+        return False
+    number = float(match.group(1))
+    scale = {"": 1, "k": 1_000, "m": 1_000_000}[match.group(2).lower()]
+    return 0 < number * scale <= 2**63 - 1
 
 
 @cli.command()
@@ -878,7 +893,8 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                 and _artifact_is_fresh(artifact, sig, policies,
                                        prepared.book.info.cover_sha256,
                                        metadata_sig=metadata_sig,
-                                       file_size=output.stat().st_size)):
+                                       file_size=output.stat().st_size,
+                                       file_sha256=sha256_file(output))):
             click.echo(f"up to date: {output}")
         else:
             # Two processes may target the same output for different books;
