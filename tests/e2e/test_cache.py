@@ -154,6 +154,34 @@ def test_prune_work_is_blocked_during_synthesis(home):
     assert work.is_dir()
 
 
+def test_dangling_cache_symlinks_do_not_break_inspection(home):
+    shard = home / "cache" / "zz"
+    shard.mkdir(parents=True)
+    (shard / "gone.flac").symlink_to(home / "missing.flac")
+
+    result = _invoke(["cache", "size"], home)
+    assert result.exit_code == 0, result.output
+    assert "0 files" in result.output
+
+
+def test_prune_work_ignores_symlinked_directories(home):
+    work = home / "home" / "work"
+    work.mkdir(parents=True)
+    outside = home / "outside"
+    outside.mkdir()
+    (outside / "important.txt").write_text("keep")
+    (work / "deadbook").symlink_to(outside, target_is_directory=True)
+
+    dry_run = _invoke(["cache", "prune-work", "--dry-run"], home)
+    assert dry_run.exit_code == 0, dry_run.output
+    assert "would remove 0" in dry_run.output
+    result = _invoke(["cache", "prune-work"], home)
+    assert result.exit_code == 0, result.output
+    assert "removed 0" in result.output
+    assert (outside / "important.txt").read_text() == "keep"
+    assert (work / "deadbook").is_symlink()
+
+
 def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
 

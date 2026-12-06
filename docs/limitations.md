@@ -46,10 +46,12 @@
 - 已存在的缓存 FLAC 直接复用，所以"换 voice 再换回来"是零合成；但上一次运行覆盖过输出文件时会重新封装一次。
 - 段文件丢失或采样数不符 → 该段自动回到 `pending`。
 - `status` 会标出 artifact 文件已被删除的情况（文本 `MISSING`，JSON `output.missing`），
-  此时重跑会重新封装而不是报"最新"。
+  此时重跑会重新封装而不是报"最新"。产物的大小与 SHA-256 均入库，外部修改即使保持文件大小
+  不变也会触发重新封装；旧版本产物没有摘要，首次重跑会重建一次。
 - `cache size` 查看缓存占用；`cache verify [--prune]` 检查/删除损坏 FLAC；`cache prune --unused`
   清理当前数据库不再引用的段文件；`--older-than DAYS` 按修改时间清理，支持 `--dry-run`。
   缓存是内容寻址的，多个 `SOUNDBOOK_HOME` 共用缓存时不要使用 `--unused`。
+  清理只处理真正的 `xx/*.flac` 文件，忽略悬空符号链接，不跟随目录链接。
 - `work/<book_id>/` 是每本书的封装临时目录，成功后自动删除；启动 `run` 时也会清理旧版本
   留在共享 `work/` 根目录的临时文件。失败或 SIGKILL 留下的目录会一直保留（用于排查），
   `cache size` 会显示其占用，`cache prune-work [--dry-run]` 才会真正删除（需持有全局合成锁）。
