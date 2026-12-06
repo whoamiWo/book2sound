@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import signal
 import subprocess
 from dataclasses import dataclass
 
@@ -45,18 +46,36 @@ def run(argv: list[str], *, stdin: bytes | None = None, check: bool = True) -> C
         raise ValueError("SOUNDBOOK_FFMPEG_TIMEOUT must be a finite positive number") from exc
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("SOUNDBOOK_FFMPEG_TIMEOUT must be a finite positive number")
+    proc = None
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             argv,
-            input=stdin,
-            capture_output=True,
-            check=False,
-            timeout=timeout,
+            stdin=subprocess.PIPE if stdin is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"command timed out after {timeout:g}s: {' '.join(argv[:6])}") from exc
+        try:
+            stdout, stderr = proc.communicate(input=stdin, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            raise RuntimeError(
+                f"command timed out after {timeout:g}s: {' '.join(argv[:6])}") from exc
+    except BaseException:
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            proc.wait()
+        raise
     result = CommandResult(argv=list(argv), returncode=proc.returncode,
-                           stdout=proc.stdout, stderr=proc.stderr)
+                           stdout=stdout, stderr=stderr)
     if check and proc.returncode != 0:
         raise CommandError(result)
     return result
