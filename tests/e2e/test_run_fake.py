@@ -574,6 +574,26 @@ def test_same_size_output_mutation_is_rebuilt(book_path, home):
     assert out.read_bytes() == original
 
 
+def test_status_reports_unreadable_output_as_missing(book_path, home, monkeypatch):
+    import pathlib
+
+    out = home / "book.m4b"
+    built = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert built.exit_code == 0, built.output
+
+    real_exists = pathlib.Path.exists
+
+    def deny(self):
+        if self.suffix == ".m4b":
+            raise PermissionError("synthetic denial")
+        return real_exists(self)
+
+    monkeypatch.setattr(pathlib.Path, "exists", deny)
+    result = _invoke(["status", str(book_path)], home)
+    assert result.exit_code == 0, result.output
+    assert "MISSING" in result.output
+
+
 @need_ffmpeg
 def test_unowned_existing_output_requires_overwrite(book_path, home):
     """An existing file we never wrote must not be clobbered silently."""

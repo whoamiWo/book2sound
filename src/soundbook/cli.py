@@ -344,7 +344,7 @@ def status(book: str | None, as_json: bool) -> None:
             click.echo(f"  output:   {artifact['output_path']} "
                        f"({artifact['duration_ms'] / 1000 / 60:.1f} min, "
                        f"{artifact['chapter_count']} chapters)")
-            if not Path(artifact["output_path"]).is_file():
+            if _path_missing(artifact["output_path"]):
                 click.echo("  MISSING:  the output file was deleted; rerun to rebuild it",
                            err=True)
         chapters = get_chapters(db, book_id)
@@ -370,6 +370,13 @@ def status(book: str | None, as_json: bool) -> None:
         done = counts.get("done", 0)
         click.echo(f"{row['book_id'][:12]}  {row['status']:<8} {done}/{total:<6} "
                    f"{row['n_chapters']:>4} ch  {row['title'][:40]}")
+
+
+def _path_missing(path: str | Path) -> bool:
+    try:
+        return not Path(path).exists()
+    except OSError:
+        return True
 
 
 def _status_payload(db, book: str | None) -> dict:
@@ -403,7 +410,7 @@ def _status_payload(db, book: str | None) -> dict:
                 "duration_ms": artifact["duration_ms"],
                 "chapter_count": artifact["chapter_count"],
                 "created_at": artifact["created_at"],
-                "missing": not Path(artifact["output_path"]).is_file(),
+                "missing": _path_missing(artifact["output_path"]),
             }
         return payload
 
