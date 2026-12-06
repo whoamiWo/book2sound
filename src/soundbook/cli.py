@@ -98,7 +98,12 @@ def _artifact_is_fresh(artifact, sig: str, policies: Policies,
 
     if artifact is None:
         return False
-    opts = json.loads(artifact["build_opts"])
+    try:
+        opts = json.loads(artifact["build_opts"])
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(opts, dict):
+        return False
     audio = policies.audio
     return (
         opts.get("content_sig") == sig

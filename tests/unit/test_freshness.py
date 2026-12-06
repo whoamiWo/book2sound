@@ -41,6 +41,14 @@ def test_fresh_when_everything_matches():
     assert _fresh() is True
 
 
+def test_malformed_build_opts_force_rebuild():
+    artifact = _artifact()
+    artifact["build_opts"] = "not json"
+    assert _fresh(artifact) is False
+    artifact["build_opts"] = "null"
+    assert _fresh(artifact) is False
+
+
 def test_stale_when_loudnorm_i_changes():
     policies = _policies(loudnorm_i=-14.0)
     assert _artifact_is_fresh(_artifact(), "sig", policies, None, file_size=4096) is False
