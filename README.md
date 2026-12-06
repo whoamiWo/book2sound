@@ -38,7 +38,7 @@ epub2m4b cache prune-work                # drop leftover per-book work/ director
 
 Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`; must be an http(s) URL, otherwise the run stops with exit code 4), `--bitrate` (AAC, e.g. `64k`/`1.5M`; validated before synthesis), `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an existing output file that `run` does not own: another book's artifact, or a file it never recorded). Progress lines include synthesis rate and ETA.
 
-External `ffmpeg`/`ffprobe` commands time out after 3600 seconds by default; set `SOUNDBOOK_FFMPEG_TIMEOUT` (finite positive seconds) to adjust this bound. An empty TTS endpoint is rejected rather than silently using the default endpoint.
+External `ffmpeg`/`ffprobe` commands time out after 3600 seconds by default; set `SOUNDBOOK_FFMPEG_TIMEOUT` (finite positive seconds) to adjust this bound. A timeout kills the whole process group, including helper child processes. An empty TTS endpoint is rejected rather than silently using the default endpoint.
 
 For CPU Kokoro runs, start with `--jobs 1`: on the tested 10-core/20-thread machine it was faster than `--jobs 2` because multi-job mode limits each worker to one torch thread. Re-measure on other hardware; see [benchmarks](docs/benchmarks.md).
 
