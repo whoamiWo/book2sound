@@ -26,13 +26,19 @@ def _artifact(**build_opts_overrides):
         "content_sig": "sig",
         "metadata_digest": "meta",
         "output_size": 4096,
+        "output_sha256": "output-digest",
     }
     opts.update(build_opts_overrides)
     return {"output_path": "/x/b.m4b", "build_opts": json.dumps(opts)}
 
 
+def _fresh(artifact=None, *, file_sha256="output-digest", **kwargs):
+    return _artifact_is_fresh(artifact or _artifact(), "sig", _policies(), None,
+                              file_size=4096, file_sha256=file_sha256, **kwargs)
+
+
 def test_fresh_when_everything_matches():
-    assert _artifact_is_fresh(_artifact(), "sig", _policies(), None, file_size=4096) is True
+    assert _fresh() is True
 
 
 def test_stale_when_loudnorm_i_changes():
@@ -93,7 +99,8 @@ def test_stale_when_metadata_changes():
     assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
                               metadata_sig="other", file_size=4096) is False
     assert _artifact_is_fresh(_artifact(), "sig", _policies(), None,
-                              metadata_sig="meta", file_size=4096) is True
+                              metadata_sig="meta", file_size=4096,
+                              file_sha256="output-digest") is True
 
 
 def test_no_artifact_is_stale():
@@ -107,5 +114,12 @@ def test_stale_when_file_size_changes():
 
 def test_stale_when_size_was_never_recorded():
     # Artifacts written before the size was recorded cannot be trusted.
-    assert _artifact_is_fresh(_artifact(output_size=None), "sig", _policies(), None,
-                              file_size=4096) is False
+    assert _fresh(_artifact(output_size=None)) is False
+
+
+def test_stale_when_same_size_content_changes():
+    assert _fresh(file_sha256="different-digest") is False
+
+
+def test_stale_when_sha256_was_never_recorded():
+    assert _fresh(_artifact(output_sha256=None)) is False

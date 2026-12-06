@@ -201,7 +201,10 @@ def test_invalid_numeric_options_exit_1(book_path, home, option):
 
 
 @need_ffmpeg
-@pytest.mark.parametrize("bitrate", ["abc", "0", "0k", "-1", "64kbps", ".5M"])
+@pytest.mark.parametrize("bitrate", [
+    "abc", "0", "0k", "-1", "64kbps", ".5M",
+    "1000000000000000000000000000000M", "99999999999999999999k",
+])
 def test_invalid_bitrate_is_rejected_before_synthesis(book_path, home, bitrate):
     """An unparsable --bitrate must fail before hours of TTS work."""
 
@@ -552,6 +555,23 @@ def test_truncated_output_is_rebuilt_not_reported_up_to_date(book_path, home):
     assert again.exit_code == 0, again.output
     assert "up to date" not in again.output
     assert out.stat().st_size == full_size
+
+
+@need_ffmpeg
+def test_same_size_output_mutation_is_rebuilt(book_path, home):
+    out = home / "book.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+    original = out.read_bytes()
+    changed = bytearray(original)
+    changed[len(changed) // 2] ^= 1
+    out.write_bytes(changed)
+    assert out.stat().st_size == len(original)
+
+    again = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert again.exit_code == 0, again.output
+    assert "up to date" not in again.output
+    assert out.read_bytes() == original
 
 
 @need_ffmpeg

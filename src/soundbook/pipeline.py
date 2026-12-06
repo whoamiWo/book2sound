@@ -39,6 +39,7 @@ from soundbook.models import ChapterDraft, SegmentDraft
 from soundbook.segment.segmenter import segment_chapter
 from soundbook.util.audio import flac_total_samples, pcm_to_flac
 from soundbook.util.disk import check_space
+from soundbook.util.hashing import sha256_file
 
 ANCHOR_REASON_PREFIX = "anchor_"
 
@@ -354,6 +355,7 @@ def build_artifact(
             ),
             "content_sig": content_signature(db, book.info.book_id),
             "output_size": Path(result.path).stat().st_size,
+            "output_sha256": sha256_file(Path(result.path)),
         },
     )
     db.commit()
