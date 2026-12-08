@@ -24,6 +24,7 @@ from soundbook.assemble.loudnorm import (
 from soundbook.config import AudioPolicy, artifact_fingerprint
 from soundbook.db import done_segments
 from soundbook.util.atomic import _fsync_dir, atomic_write_text
+from soundbook.util.hashing import sha256_file
 from soundbook.util.process import CommandError, run
 
 
@@ -94,6 +95,8 @@ def build_ffmpeg_argv(
 @dataclass
 class AssembleResult:
     path: str
+    output_sha256: str
+    output_size: int
     duration_ms: int
     fingerprint: str
     chapter_count: int
@@ -180,6 +183,7 @@ def assemble_m4b(
     out.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=out.name + ".", suffix=".tmp.m4b", dir=out.parent)
     os.close(fd)
+    result: AssembleResult
     try:
         argv = build_ffmpeg_argv(
             concat_list=str(concat_path),
@@ -193,6 +197,26 @@ def assemble_m4b(
         run(argv)
         with open(tmp_name, "rb") as handle:
             os.fsync(handle.fileno())
+        fingerprint = _timeline_fingerprint(
+            db, book_id, audio, params, cover_sha256, timeline,
+            metadata_digest(title=title, author=author, publisher=publisher, date=date,
+                            description=description, language=audio.language),
+        )
+        result = AssembleResult(
+            path=str(out),
+            output_sha256=sha256_file(tmp_name),
+            output_size=os.path.getsize(tmp_name),
+            duration_ms=timeline.total_ms,
+            fingerprint=fingerprint,
+            chapter_count=len(timeline.spans),
+            loudnorm_used=params is not None,
+            warnings=warnings,
+        )
+        # Verify and hash the staged artifact before replacing a known-good file.
+        try:
+            result.warnings.extend(verify_output(tmp_name, timeline.spans))
+        except RuntimeError as exc:
+            result.warnings.append(f"could not verify chapter timeline: {exc}")
         os.replace(tmp_name, out)
         _fsync_dir(out.parent)
     except CommandError as exc:
@@ -204,27 +228,7 @@ def assemble_m4b(
             except OSError:  # pragma: no cover
                 pass
 
-    # The acceptance table (§5) promises chapter START accuracy; check it on
-    # the file we just wrote instead of relying on test-only verification.
-    try:
-        problems = verify_output(out, timeline.spans)
-    except RuntimeError as exc:
-        problems = [f"could not verify chapter timeline: {exc}"]
-    warnings.extend(problems)
-
-    fingerprint = _timeline_fingerprint(
-        db, book_id, audio, params, cover_sha256, timeline,
-        metadata_digest(title=title, author=author, publisher=publisher, date=date,
-                        description=description, language=audio.language),
-    )
-    return AssembleResult(
-        path=str(out),
-        duration_ms=timeline.total_ms,
-        fingerprint=fingerprint,
-        chapter_count=len(timeline.spans),
-        loudnorm_used=params is not None,
-        warnings=warnings,
-    )
+    return result
 
 
 def probe_chapters(path: str | Path) -> list[dict]:

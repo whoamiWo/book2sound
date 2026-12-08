@@ -218,6 +218,19 @@ def test_openai_compat_empty_endpoint_is_rejected(home, monkeypatch):
         OpenAICompatBackend(TTSConfig(backend="openai_compat"))
 
 
+def test_openai_compat_invalid_rate_is_rejected_before_request(home):
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    for rate in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError, match="finite positive"):
+            OpenAICompatBackend(TTSConfig(backend="openai_compat", rate=rate))
+
+    for timeout in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError, match="timeout must be a finite positive"):
+            OpenAICompatBackend(TTSConfig(backend="openai_compat", timeout_s=timeout))
+
+
 @need_ffmpeg
 def test_openai_compat_full_run(speech_server, home):
     endpoint, requests = speech_server

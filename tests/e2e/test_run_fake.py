@@ -500,6 +500,35 @@ def test_duplicate_segments_synthesize_once(book_path, home, monkeypatch):
         db.close()
 
 
+def test_odd_length_backend_pcm_is_rejected(book_path, home):
+    from soundbook import config
+    from soundbook.db import connect
+    from soundbook.pipeline import prepare, synthesize
+    from soundbook.tts.base import synth_fingerprint_for
+    from soundbook.tts.fake import FakeBackend
+
+    config.ensure_dirs()
+    tts = FakeBackend()
+    fp = synth_fingerprint_for(tts.info(), tts.config)
+
+    class OddBackend(FakeBackend):
+        def synth(self, text):
+            return b"\0"
+
+    db = connect(config.db_path())
+    try:
+        prepared = prepare(db, book_path, config.Policies(), write_segments=True,
+                           synth_fp=fp)
+        report = synthesize(db, prepared.book.info.book_id,
+                            backend_factory=OddBackend, synth_fp=fp, max_retries=1)
+        assert report.failed
+        assert all("odd-length" in reason for _, _, reason in report.failed)
+        assert not db.execute(
+            "SELECT 1 FROM segments WHERE audio_path IS NOT NULL").fetchone()
+    finally:
+        db.close()
+
+
 @need_ffmpeg
 def test_non_default_output_sample_rate_keeps_the_timeline_accurate(book_path, home):
     """Segments stay 24 kHz; only the finished M4B is resampled (ADR-025)."""
@@ -565,6 +594,13 @@ def test_run_never_overwrites_input_epub(book_path, home, alias, overwrite):
     assert not any((home / "cache").rglob("*"))
 
 
+def test_output_must_be_m4b(book_path, home):
+    result = _invoke(["run", str(book_path), "--tts", "fake", "-o",
+                      str(home / "cache.flac")], home)
+    assert result.exit_code == 3
+    assert "output path must use the .m4b extension" in result.output
+
+
 @need_ffmpeg
 def test_output_owned_by_another_book_requires_overwrite(book_path, home):
     """Two books must never silently write the same output file."""
@@ -607,6 +643,39 @@ def test_edited_book_releases_its_old_output_ownership(book_path, home):
     restored = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
     assert restored.exit_code == 0, restored.output
     assert out.is_file()
+
+
+@need_ffmpeg
+def test_staged_artifact_hash_failure_preserves_existing_output(book_path, home, monkeypatch):
+    from soundbook.assemble import m4b
+
+    out = home / "book.m4b"
+    out.write_bytes(b"known-good")
+    monkeypatch.setattr(m4b, "sha256_file",
+                        lambda _: (_ for _ in ()).throw(OSError("read failed")))
+    result = CliRunner().invoke(cli, ["run", str(book_path), "--tts", "fake", "--overwrite",
+                                      "-o", str(out)],
+                                env={"SOUNDBOOK_HOME": str(home / "home"),
+                                     "SOUNDBOOK_CACHE_DIR": str(home / "cache")})
+    assert result.exit_code == 1
+    assert out.read_bytes() == b"known-good"
+    assert not list(home.glob("book.m4b.*.tmp.m4b"))
+
+
+@need_ffmpeg
+def test_same_book_at_renamed_path_releases_artifact(book_path, home):
+    from soundbook.db import connect
+
+    out = home / "shared.m4b"
+    assert _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home).exit_code == 0
+    renamed = home / "renamed.epub"
+    book_path.rename(renamed)
+    result = _invoke(["run", str(renamed), "--tts", "fake", "-o", str(out)], home)
+    assert result.exit_code == 0, result.output
+    db = connect(home / "home" / "state.sqlite")
+    assert db.execute("SELECT COUNT(*) FROM artifacts WHERE output_path=?",
+                      (str(out),)).fetchone()[0] == 1
+    db.close()
 
 
 @need_ffmpeg
@@ -741,7 +810,7 @@ def test_status_reports_directory_output_as_missing(book_path, home):
 def test_unowned_existing_output_requires_overwrite(book_path, home):
     """An existing file we never wrote must not be clobbered silently."""
 
-    notes = home / "notes.txt"
+    notes = home / "notes.m4b"
     notes.write_text("重要的个人笔记")
 
     blocked = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(notes)], home)

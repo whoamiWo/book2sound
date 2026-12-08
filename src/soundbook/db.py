@@ -94,6 +94,9 @@ def connect(path: str | Path) -> sqlite3.Connection:
         db.execute("PRAGMA busy_timeout=60000")
         db.execute("PRAGMA foreign_keys=ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"state database schema {version} is newer than supported {SCHEMA_VERSION}")
         if version == 0:
             db.executescript(SCHEMA)
         for target, migrate in MIGRATIONS:
@@ -321,13 +324,6 @@ def save_artifact(db: sqlite3.Connection, book_id: str, *, output_path: str,
     if replace_other:
         db.execute("DELETE FROM artifacts WHERE book_id!=? AND output_path=?",
                    (book_id, output_path))
-    else:
-        db.execute(
-            "DELETE FROM artifacts WHERE book_id!=? AND output_path=? "
-            "AND book_id IN (SELECT book_id FROM books WHERE path="
-            "(SELECT path FROM books WHERE book_id=?))",
-            (book_id, output_path, book_id),
-        )
     db.execute(
         """
         INSERT INTO artifacts (book_id, output_path, fingerprint, duration_ms,

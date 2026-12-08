@@ -51,6 +51,21 @@ def test_pcm_to_flac_replaces_corrupt_read_only_cache(tmp_path):
         target.chmod(0o644)
 
 
+def test_pcm_to_flac_preserves_valid_cache_when_encoding_fails(tmp_path, monkeypatch):
+    target = tmp_path / "audio.flac"
+    pcm_to_flac(silence_pcm(240), target)
+    original = target.read_bytes()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("encoder unavailable")
+
+    monkeypatch.setattr("soundbook.util.audio.run", fail)
+    with pytest.raises(RuntimeError, match="encoder unavailable"):
+        pcm_to_flac(silence_pcm(480), target)
+    assert target.read_bytes() == original
+    assert flac_total_samples(target) == 240
+
+
 def test_pcm_to_flac_durably_publishes_file(tmp_path, monkeypatch):
     syncs = []
     dirs = []

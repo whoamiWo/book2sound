@@ -32,7 +32,7 @@ epub2m4b status book.epub            # one book, including failed segments
 epub2m4b status book.epub --json      # machine-readable progress/state
 epub2m4b cache size                    # inspect FLAC cache usage
 epub2m4b cache verify --prune           # remove corrupt/unreadable cached segments
-epub2m4b cache prune --unused           # remove cache files no longer referenced
+epub2m4b cache prune --unused --allow-shared-cache-prune # after confirming exclusive cache use
 epub2m4b cache prune-work                # drop leftover per-book work/ directories
 ```
 
@@ -48,8 +48,9 @@ Exit codes: **0** success · **1** general error · **2** failed/incomplete segm
 
 - `SOUNDBOOK_HOME` (default `~/.local/share/soundbook`): `state.sqlite`, `locks/`, `work/`.
 - `SOUNDBOOK_CACHE_DIR` (default `~/.cache/soundbook/audio`): per-segment FLAC files, content-addressed.
-- `cache prune --unused` only removes files unreferenced by the current `state.sqlite`; do not use it
-  when the same cache directory is shared by multiple libraries.
+- `cache prune --unused` only removes files unreferenced by the current `state.sqlite`. Before actual
+  deletion, pass `--allow-shared-cache-prune` to confirm no other library uses the cache. Dry runs
+  need no confirmation; `--older-than` is available for deliberate age-based cleanup.
 
 ## TTS backends
 

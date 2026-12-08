@@ -62,7 +62,7 @@ def test_cache_size_verify_and_prune(book_path, home):
     assert not corrupt.parent.exists(), "empty shards must be removed with corrupt FLACs"
     assert orphan.is_file()
 
-    prune = _invoke(["cache", "prune", "--unused"], home)
+    prune = _invoke(["cache", "prune", "--unused", "--allow-shared-cache-prune"], home)
     assert prune.exit_code == 0, prune.output
     assert not orphan.is_file(), "--unused must remove the unreferenced orphan"
     survivors = {p for p in _cache_dir(home).rglob("*.flac")}
@@ -85,6 +85,14 @@ def test_cache_prune_older_than_and_dry_run(book_path, home):
     done = _invoke(["cache", "prune", "--older-than", "0"], home)
     assert done.exit_code == 0, done.output
     assert len(list(_cache_dir(home).rglob("*.flac"))) == 0
+
+
+def test_unused_prune_requires_shared_cache_confirmation(home):
+    result = _invoke(["cache", "prune", "--unused"], home)
+    assert result.exit_code == 1
+    assert "--allow-shared-cache-prune" in result.output
+    dry = _invoke(["cache", "prune", "--unused", "--dry-run"], home)
+    assert dry.exit_code == 0, dry.output
 
 
 def test_cache_symlink_is_not_used_or_deleted_as_external_audio(home):
@@ -223,7 +231,8 @@ def test_prune_work_ignores_symlinked_directories(home):
 def test_corrupt_state_database_is_reported_cleanly(home):
     (home / "home").mkdir(parents=True, exist_ok=True)
     (home / "home" / "state.sqlite").write_text("not sqlite")
-    for args in (["status", "--json"], ["cache", "prune", "--unused"]):
+    for args in (["status", "--json"],
+                 ["cache", "prune", "--unused", "--allow-shared-cache-prune"]):
         result = _invoke(args, home)
         assert result.exit_code == 1, result.output
         assert "cannot read state database" in result.output
@@ -273,7 +282,7 @@ def test_cache_size_tolerates_file_disappearing_after_scan(home, monkeypatch):
 def test_cache_prune_reports_corrupt_database(home):
     (home / "home").mkdir(parents=True)
     (home / "home" / "state.sqlite").write_text("not sqlite")
-    result = _invoke(["cache", "prune", "--unused"], home)
+    result = _invoke(["cache", "prune", "--unused", "--allow-shared-cache-prune"], home)
     assert result.exit_code == 1, result.output
     assert "cannot read state database" in result.output
 

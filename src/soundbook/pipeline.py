@@ -241,6 +241,8 @@ def synthesize(
         for attempt in range(max_retries):
             try:
                 pcm = backend().synth(row["text"])
+                if len(pcm) % 2:
+                    raise RuntimeError("backend returned odd-length 16-bit PCM")
                 expected = len(pcm) // 2
                 if expected <= 0:
                     raise RuntimeError("backend returned no audio")
@@ -371,8 +373,8 @@ def build_artifact(
                 description=book.info.description, language=policies.audio.language,
             ),
             "content_sig": content_signature(db, book.info.book_id),
-            "output_size": Path(result.path).stat().st_size,
-            "output_sha256": sha256_file(Path(result.path)),
+            "output_size": result.output_size,
+            "output_sha256": result.output_sha256,
         },
         replace_other=replace_other,
     )

@@ -8,6 +8,7 @@ model name is baked in beyond the OpenAI defaults; both are overridable.
 from __future__ import annotations
 
 import json
+import math
 import os
 import urllib.error
 import urllib.parse
@@ -23,6 +24,12 @@ MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 class OpenAICompatBackend:
     def __init__(self, config: TTSConfig | None = None) -> None:
         self.config = config or TTSConfig()
+        rate = self.config.rate
+        if rate is None or not math.isfinite(rate) or rate <= 0:
+            raise ValueError("TTS rate must be a finite positive number")
+        timeout = self.config.timeout_s
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("TTS timeout must be a finite positive number")
         configured_endpoint = next(
             (value for value in (
                 self.config.endpoint,

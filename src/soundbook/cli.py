@@ -535,8 +535,11 @@ def _work_leftovers() -> tuple[list[Path], int]:
               help="also remove files older than DAYS")
 @click.option("--unused", is_flag=True,
               help="remove files no segment row in this home's database references")
+@click.option("--allow-shared-cache-prune", is_flag=True,
+              help="confirm that no other soundbook home references this cache")
 @click.option("--dry-run", is_flag=True, help="report without deleting")
-def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
+def cache_prune(days: int | None, unused: bool, dry_run: bool,
+                allow_shared_cache_prune: bool) -> None:
     """Delete cached FLACs by age and/or because nothing references them."""
 
     config.ensure_dirs()
@@ -544,6 +547,9 @@ def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
         _fail("nothing to do: pass --older-than DAYS and/or --unused", EXIT_ERROR)
     if days is not None and days < 0:
         _fail(f"--older-than must be 0 or more, got {days}", EXIT_ERROR)
+    if unused and not dry_run and not allow_shared_cache_prune:
+        _fail("--unused can delete files used by another home sharing this cache; "
+              "pass --allow-shared-cache-prune only if no other home uses it", EXIT_ERROR)
     if not dry_run:
         lock = _synthesis_lock()
         _acquire_lock(lock, "cannot prune the cache while synthesis is running")
@@ -815,6 +821,8 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
               else Path.cwd() / f"{book_path.stem}.m4b").resolve()
     if output == book_path.resolve():
         _fail("output path must not be the input EPUB", EXIT_INPUT)
+    if output.suffix.lower() != ".m4b":
+        _fail("output path must use the .m4b extension", EXIT_INPUT)
     book_id = None
     lock = None
     synthesis_lock = _synthesis_lock()
@@ -916,6 +924,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             "LEFT JOIN books b ON b.book_id = a.book_id "
             "WHERE a.output_path=? AND a.book_id!=?",
             (str(output), book_id)).fetchone()
+        replace_other = overwrite
         if owner is not None and not overwrite:
             # An edited EPUB has a new book_id but the same source path; that
             # is the normal "edit then rerun" flow and must keep working.
@@ -924,6 +933,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             if not same_source:
                 _fail(f"{output} was built for another book ({owner['book_id'][:12]}…); "
                       f"pass --overwrite to replace it", EXIT_ERROR)
+            replace_other = True
         artifact = get_artifact(db, book_id)
         sig = content_signature(db, book_id)
         metadata_sig = metadata_digest(
@@ -954,7 +964,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                     result = build_artifact(
                         db, prepared.book, policies=policies, output=output,
                         allow_loudnorm=tts_name != "fake" and policies.audio.loudnorm,
-                        replace_other=overwrite,
+                        replace_other=replace_other,
                     )
                 except InsufficientSpace as exc:
                     _fail(str(exc), EXIT_DISK)

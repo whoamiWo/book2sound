@@ -70,6 +70,19 @@ def test_replace_chapters_keeps_segments_of_surviving_chapters(db):
     ).fetchone()["n"] == 2
 
 
+def test_newer_schema_is_rejected(tmp_path):
+    import sqlite3
+
+    from soundbook.db import SCHEMA_VERSION
+
+    path = tmp_path / "future.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute(f"PRAGMA user_version={SCHEMA_VERSION + 1}")
+    connection.close()
+    with pytest.raises(RuntimeError, match="is newer than supported"):
+        connect(path)
+
+
 def test_connect_stamps_the_schema_version(db):
     from soundbook.db import SCHEMA_VERSION
 
