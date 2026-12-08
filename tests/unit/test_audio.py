@@ -4,6 +4,7 @@ import shutil
 
 import pytest
 
+from soundbook.assemble.silence import ensure_silence
 from soundbook.util.audio import (
     AudioError,
     flac_total_samples,
@@ -18,6 +19,18 @@ pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg n
 def test_silence_flac_sample_count_roundtrip(tmp_path):
     path = write_silence_flac(tmp_path / "sil.flac", 12000, sample_rate=24000)
     assert flac_total_samples(path) == 12000
+
+
+def test_ensure_silence_rewrites_truncated_or_wrong_duration_file(tmp_path):
+    path = write_silence_flac(tmp_path / "silence-24000-100ms.flac", 1200)
+    path.write_bytes(path.read_bytes()[:30])
+    ensured, samples = ensure_silence(tmp_path, 100)
+    assert samples == 2400
+    assert flac_total_samples(ensured) == 2400
+
+    write_silence_flac(path, 1200)
+    ensure_silence(tmp_path, 100)
+    assert flac_total_samples(path) == 2400
 
 
 def test_pcm_to_flac_verifies_frame_count(tmp_path):

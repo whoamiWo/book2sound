@@ -21,4 +21,13 @@ def ensure_silence(work_dir: str | Path, ms: int, *,
     n_samples = samples_for_ms(ms, sample_rate)
     if not path.is_file():
         write_silence_flac(path, n_samples, sample_rate=sample_rate)
+    else:
+        from soundbook.util.audio import AudioError, flac_total_samples
+
+        try:
+            existing = flac_total_samples(path)
+        except (OSError, AudioError):
+            existing = None
+        if existing != n_samples:
+            write_silence_flac(path, n_samples, sample_rate=sample_rate)
     return path, n_samples
