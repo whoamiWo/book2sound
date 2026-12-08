@@ -226,8 +226,13 @@ def reconcile_segments(
             stats["added"] += 1
             continue
         if row["text_sha256"] == text_sha and row["synth_fp"] == synth_fp \
-                and row["audio_key"] == audio_key \
-                and row["pause_after_ms"] == draft.pause_after_ms:
+                and row["audio_key"] == audio_key:
+            if row["pause_after_ms"] != draft.pause_after_ms:
+                db.execute(
+                    "UPDATE segments SET pause_after_ms=?, updated_at=? "
+                    "WHERE book_id=? AND chapter_idx=? AND seg_idx=?",
+                    (draft.pause_after_ms, now, book_id, chapter_idx, draft.seg_idx),
+                )
             stats["kept"] += 1
             continue
         # Same position, changed text or voice: re-synthesize only this segment.

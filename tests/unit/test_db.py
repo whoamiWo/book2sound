@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import time
+from hashlib import sha256
 
 import pytest
 
-from soundbook.db import connect, replace_chapters
-from soundbook.models import ChapterDraft
+from soundbook.db import connect, reconcile_segments, replace_chapters
+from soundbook.models import ChapterDraft, SegmentDraft
 
 
 def _draft(idx: int, title: str = "") -> ChapterDraft:
@@ -68,6 +69,26 @@ def test_replace_chapters_keeps_segments_of_surviving_chapters(db):
     assert db.execute(
         "SELECT COUNT(*) AS n FROM segments WHERE book_id=?", (book_id,)
     ).fetchone()["n"] == 2
+
+
+def test_pause_only_change_preserves_completed_audio(db):
+    book_id = "book"
+    replace_chapters(db, book_id, [_draft(0)])
+    _insert_segment(db, book_id, 0, 0)
+    db.execute("UPDATE segments SET text_sha256=?, audio_key=?, synth_fp=? "
+               "WHERE book_id=?",
+               (sha256("正文。".encode()).hexdigest(), "audio-key", "synth-fp", book_id))
+    draft = SegmentDraft(chapter_idx=0, seg_idx=0, text="正文。", pause_after_ms=800)
+
+    stats = reconcile_segments(db, book_id, 0, [draft], "synth-fp",
+                               lambda text, fp: "audio-key")
+
+    row = db.execute("SELECT * FROM segments WHERE book_id=?", (book_id,)).fetchone()
+    assert stats["kept"] == 1
+    assert row["status"] == "done"
+    assert row["audio_path"] == "/cache/0-0.flac"
+    assert row["n_samples"] == 100
+    assert row["pause_after_ms"] == 800
 
 
 def test_newer_schema_is_rejected(tmp_path):
