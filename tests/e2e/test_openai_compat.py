@@ -139,6 +139,43 @@ def test_openai_compat_sends_bearer_auth(speech_server, home, monkeypatch, name,
     assert _Handler.authorizations[-1] == expected
 
 
+def test_api_key_is_not_forwarded_through_redirects(monkeypatch):
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    received: list[str | None] = []
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            if self.path == "/stolen":
+                received.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(307)
+            self.send_header("Location", "/stolen")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("SOUNDBOOK_TTS_API_KEY", "secret")
+        backend = OpenAICompatBackend()
+        backend.endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        with pytest.raises(RuntimeError, match="TTS endpoint failed"):
+            backend.synth("正文")
+        assert received == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 @need_ffmpeg
 def test_openai_compat_rejects_oversized_stream(home, monkeypatch):
     from soundbook.config import TTSConfig
@@ -157,7 +194,7 @@ def test_openai_compat_rejects_oversized_stream(home, monkeypatch):
             assert limit == 5
             return b"12345"
 
-    monkeypatch.setattr("soundbook.tts.openai_compat.urllib.request.urlopen",
+    monkeypatch.setattr("soundbook.tts.openai_compat.urllib.request.OpenerDirector.open",
                         lambda *args, **kwargs: Response())
     monkeypatch.setattr("soundbook.tts.openai_compat.MAX_RESPONSE_BYTES", 4)
     backend = OpenAICompatBackend(TTSConfig(backend="openai_compat",
@@ -184,7 +221,7 @@ def test_openai_compat_rejects_negative_content_length(home, monkeypatch):
         def read(self, limit):
             return b""
 
-    monkeypatch.setattr("soundbook.tts.openai_compat.urllib.request.urlopen",
+    monkeypatch.setattr("soundbook.tts.openai_compat.urllib.request.OpenerDirector.open",
                         lambda *args, **kwargs: Response())
     backend = OpenAICompatBackend(TTSConfig(backend="openai_compat",
                                             endpoint="http://localhost/v1"))
@@ -227,6 +264,30 @@ def test_openai_compat_rejects_malformed_endpoint(home, endpoint):
     assert result.exit_code == 4, result.output
     assert "TTS endpoint must be an http(s) URL" in result.output
     assert not (home / "bad.m4b").exists()
+
+
+def test_openai_compat_rejects_credentials_and_query_in_endpoint():
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    for endpoint in ("https://user:secret@example.test/v1",
+                     "https://example.test/v1?key=secret",
+                     "https://example.test/v1#fragment"):
+        with pytest.raises(ValueError, match="credentials, query or fragment"):
+            OpenAICompatBackend(TTSConfig(backend="openai", endpoint=endpoint))
+
+
+def test_openai_compat_rejects_empty_model_and_voice(monkeypatch):
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    monkeypatch.setenv("SOUNDBOOK_TTS_MODEL", " ")
+    with pytest.raises(ValueError, match="model and voice"):
+        OpenAICompatBackend(TTSConfig(backend="openai"))
+    monkeypatch.setenv("SOUNDBOOK_TTS_MODEL", "tts-1")
+    monkeypatch.setenv("SOUNDBOOK_TTS_VOICE", " ")
+    with pytest.raises(ValueError, match="model and voice"):
+        OpenAICompatBackend(TTSConfig(backend="openai"))
 
 
 def test_openai_compat_empty_endpoint_is_rejected(home, monkeypatch):

@@ -61,7 +61,7 @@ Exit codes: **0** success · **1** general error · **2** failed/incomplete segm
 | --- | --- |
 | `fake` | Deterministic silence, for tests/CI (loudnorm auto-disabled) |
 | `kokoro` | Local Kokoro 82M, default voice `zf_xiaobei`, `lang_code` inferred from the voice id (`SOUNDBOOK_KOKORO_VOICE`, `SOUNDBOOK_KOKORO_LANG` override) |
-| `openai_compat` | Any OpenAI-compatible `/v1/audio/speech` endpoint (CosyVoice, …). Env: `SOUNDBOOK_TTS_URL`, `SOUNDBOOK_TTS_MODEL`, `SOUNDBOOK_TTS_VOICE`. Authentication: `SOUNDBOOK_TTS_API_KEY` (preferred) or `OPENAI_API_KEY` |
+| `openai_compat` | Any OpenAI-compatible `/v1/audio/speech` endpoint (CosyVoice, …). Env: `SOUNDBOOK_TTS_URL`, `SOUNDBOOK_TTS_MODEL`, `SOUNDBOOK_TTS_VOICE`. Authentication: `SOUNDBOOK_TTS_API_KEY` (preferred) or `OPENAI_API_KEY`. Redirects are refused so credentials cannot leak to another endpoint. |
 
 A failed segment is retried on the next `run` — failure is not sticky.
 

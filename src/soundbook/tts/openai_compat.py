@@ -21,6 +21,11 @@ from soundbook.util.audio import decode_to_pcm
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class OpenAICompatBackend:
     def __init__(self, config: TTSConfig | None = None) -> None:
         self.config = config or TTSConfig()
@@ -45,14 +50,18 @@ class OpenAICompatBackend:
         if parts.scheme not in {"http", "https"} or not parts.netloc:
             raise ValueError(
                 f"TTS endpoint must be an http(s) URL, got {self.endpoint!r}")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("TTS endpoint must not contain credentials, query or fragment")
         self.model = os.environ.get("SOUNDBOOK_TTS_MODEL", "tts-1")
         self.voice = self.config.voice or os.environ.get("SOUNDBOOK_TTS_VOICE", "alloy")
+        if not self.model.strip() or not self.voice.strip():
+            raise ValueError("TTS model and voice must not be empty")
 
     def info(self) -> EngineInfo:
         return EngineInfo(
             name="openai_compat",
             model_id=self.model,
-            model_version="api",
+            model_version=f"api:{self.endpoint}",
             sample_rate=24_000,
             voice=self.voice,
         )
@@ -78,7 +87,8 @@ class OpenAICompatBackend:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.config.timeout_s) as response:
+            opener = urllib.request.build_opener(_NoRedirectHandler)
+            with opener.open(request, timeout=self.config.timeout_s) as response:
                 declared = response.headers.get("Content-Length")
                 try:
                     declared_size = int(declared) if declared is not None else None
