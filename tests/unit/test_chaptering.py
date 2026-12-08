@@ -62,6 +62,24 @@ def test_no_nav_falls_back(tmp_path):
     assert all(".xhtml" not in d.title for d in drafts)
 
 
+def test_unresolved_back_matter_does_not_swallow_preceding_chapter(tmp_path):
+    # An appendix anchored to its document start must not absorb the preceding
+    # chapter: its boundary still owns that text and keeps the nav label.
+    chapters = [Chapter(f"第{i + 1}章", CHINESE_PARAGRAPHS[:3]) for i in range(4)]
+    make_epub(tmp_path / "appendix.epub", chapters,
+              nav_entries=[("第1章", "Text/ch1.xhtml"),
+                           ("第2章", "Text/ch2.xhtml"),
+                           ("附录", "Text/ch3.xhtml#missing"),
+                           ("第4章", "Text/ch4.xhtml")])
+    book = load_book(tmp_path / "appendix.epub")
+    _, drafts = choose_strategy(book, ChapteringPolicy())
+    assert len(drafts) == 4
+    assert drafts[1].title == "第2章"
+    assert drafts[1].paragraphs == tuple(CHINESE_PARAGRAPHS[:3])
+    assert drafts[2].title == "附录"
+    assert drafts[2].rejected[0].reason == "anchor_unresolved"
+
+
 def test_dominant_chapter_vetoes_nav(tmp_path):
     chapters = [
         Chapter("第1章 短", CHINESE_PARAGRAPHS[:1]),
