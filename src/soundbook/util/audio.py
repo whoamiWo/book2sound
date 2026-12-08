@@ -57,6 +57,12 @@ def pcm_to_flac(
         raise AudioError("PCM payload is not a whole number of frames")
     want = (expected_samples if expected_samples is not None
             else len(pcm) // (SAMPLE_WIDTH * channels))
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise AudioError(f"cannot replace invalid cached FLAC {target}: {exc}") from exc
     fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp",
                                     dir=target.parent)
     os.close(fd)

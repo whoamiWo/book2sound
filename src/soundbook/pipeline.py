@@ -148,7 +148,7 @@ def verify_cached_segments(db: sqlite3.Connection, book_id: str) -> int:
         ok = bool(path) and Path(path).is_file()
         if ok:
             try:
-                ok = flac_total_samples(path) == row["n_samples"]
+                ok = row["n_samples"] > 0 and flac_total_samples(path) == row["n_samples"]
             except Exception:
                 ok = False
         if not ok:

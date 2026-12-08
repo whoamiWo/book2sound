@@ -261,6 +261,7 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
         "text_fingerprint": text_fingerprint(policies),
         "obfuscated_fonts": list(info.obfuscated_fonts),
         "cover_sha256": info.cover_sha256,
+        "warnings": list(prepared.book.warnings),
         "chapters": [
             {
                 "idx": c.draft.idx,
@@ -294,6 +295,8 @@ def inspect(book: str, as_json: bool, include_front_matter: bool) -> None:
     if info.cover_sha256:
         click.echo(f"  cover       {info.cover_sha256[:16]}…")
     # anchor_* records are degraded cuts, not a vetoed strategy: report separately.
+    for warning in prepared.book.warnings:
+        click.echo(f"  warning     {warning}", err=True)
     rejected = {r.reason for c in chapters for r in c.draft.rejected
                 if not r.reason.startswith("anchor_")}
     if rejected:
@@ -853,6 +856,8 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
         if book_id != prepared.book.info.book_id:
             _fail("the EPUB changed while it was being read; rerun", EXIT_ERROR)
             return
+        for warning in prepared.book.warnings:
+            click.echo(f"warning: {warning}", err=True)
         for plan in prepared.chapters:
             for text in plan.warnings:
                 if text.startswith("anchor_"):
@@ -916,7 +921,11 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             # is the normal "edit then rerun" flow and must keep working.
             same_source = (owner["owner_path"] is not None
                            and Path(owner["owner_path"]).resolve() == book_path.resolve())
-            if not same_source:
+            if same_source:
+                db.execute("DELETE FROM artifacts WHERE book_id=? AND output_path=?",
+                           (owner["book_id"], str(output)))
+                db.commit()
+            else:
                 _fail(f"{output} was built for another book ({owner['book_id'][:12]}…); "
                       f"pass --overwrite to replace it", EXIT_ERROR)
         artifact = get_artifact(db, book_id)

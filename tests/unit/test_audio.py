@@ -40,6 +40,17 @@ def test_pcm_to_flac_verifies_frame_count(tmp_path):
     assert flac_total_samples(path) == 6000
 
 
+def test_pcm_to_flac_replaces_corrupt_read_only_cache(tmp_path):
+    target = tmp_path / "audio.flac"
+    target.write_bytes(b"corrupt")
+    target.chmod(0o444)
+    try:
+        pcm_to_flac(silence_pcm(240), target, expected_samples=240)
+        assert flac_total_samples(target) == 240
+    finally:
+        target.chmod(0o644)
+
+
 def test_pcm_to_flac_durably_publishes_file(tmp_path, monkeypatch):
     syncs = []
     dirs = []

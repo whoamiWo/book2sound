@@ -447,6 +447,24 @@ def test_duplicate_uncached_segments_charge_disk_space_once(book_path, home, mon
 
 
 @need_ffmpeg
+def test_cached_validation_rejects_zero_samples(home, monkeypatch):
+    from soundbook.db import connect
+    from soundbook.pipeline import verify_cached_segments
+
+    monkeypatch.setenv("SOUNDBOOK_HOME", str(home / "home"))
+    db = connect(home / "state.sqlite")
+    db.execute("INSERT INTO books(book_id,title,path,created_at,updated_at) "
+               "VALUES('book','title','book.epub',0,0)")
+    db.execute("INSERT INTO segments(book_id,chapter_idx,seg_idx,text,text_sha256,audio_key,"
+               "synth_fp,status,audio_path,n_samples,updated_at) "
+               "VALUES('book',0,0,'text','hash','key','fp','done','zero.flac',0,0)")
+    db.commit()
+    monkeypatch.setattr("soundbook.pipeline.flac_total_samples", lambda _: 0)
+    assert verify_cached_segments(db, "book") == 1
+    assert db.execute("SELECT status FROM segments").fetchone()["status"] == "pending"
+    db.close()
+
+
 def test_duplicate_segments_synthesize_once(book_path, home, monkeypatch):
     import threading
 
@@ -570,6 +588,25 @@ def test_output_owned_by_another_book_requires_overwrite(book_path, home):
         ["run", str(other), "--tts", "fake", "-o", str(out), "--overwrite"], home)
     assert allowed.exit_code == 0, allowed.output
     assert "wrote" in allowed.output
+
+
+@need_ffmpeg
+def test_edited_book_releases_its_old_output_ownership(book_path, home):
+    from helpers import Chapter, make_epub
+
+    original = book_path.read_bytes()
+    out = home / "shared.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+    make_epub(book_path, [
+        Chapter(f"修订第{i + 1}章", [f"修订后的正文{i}。"]) for i in range(3)
+    ])
+    edited = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert edited.exit_code == 0, edited.output
+    book_path.write_bytes(original)
+    restored = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert restored.exit_code == 0, restored.output
+    assert out.is_file()
 
 
 @need_ffmpeg

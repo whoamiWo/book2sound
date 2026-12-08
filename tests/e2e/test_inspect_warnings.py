@@ -34,6 +34,35 @@ def _unresolved_book(home):
                      ("第4章", "Text/ch4.xhtml")])
 
 
+def test_cover_read_failure_is_visible_in_inspect_and_run(book_path, home, monkeypatch):
+    class BrokenCover:
+        media_type = "image/jpeg"
+
+        def read(self):
+            raise OSError("broken cover")
+
+    import epubx
+
+    original_open = epubx.open_book
+
+    class BrokenCoverBook:
+        def __init__(self, path):
+            self.book = original_open(path)
+            self.cover = BrokenCover()
+
+        def __getattr__(self, name):
+            return getattr(self.book, name)
+
+    monkeypatch.setattr("epubx.open_book", BrokenCoverBook)
+    from soundbook.ingest.loader import load_book
+    parsed = load_book(book_path)
+    assert "broken cover" in parsed.warnings[0]
+
+    result = _invoke(["inspect", str(book_path), "--json"], home)
+    assert result.exit_code == 0, result.output
+    assert "broken cover" in result.output
+
+
 def test_inspect_text_reports_anchor_warnings_not_rejections(home):
     book = _unresolved_book(home)
     result = _invoke(["inspect", str(book)], home)

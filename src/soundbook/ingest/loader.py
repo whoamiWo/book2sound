@@ -85,6 +85,7 @@ class ParsedBook:
     outline: tuple[NavEntry, ...]
     cover_bytes: bytes | None = None
     cover_media_type: str | None = None
+    warnings: tuple[str, ...] = ()
 
     def doc_index(self, href: str) -> int | None:
         for doc in self.documents:
@@ -195,6 +196,7 @@ def load_book(path: str | Path) -> ParsedBook:
         cover_sha: str | None = None
         cover_bytes: bytes | None = None
         cover_media_type: str | None = None
+        warnings: list[str] = []
         cover = book.cover
         if cover is not None:
             try:
@@ -203,9 +205,10 @@ def load_book(path: str | Path) -> ParsedBook:
                 cover_bytes = cover.read()
                 cover_sha = sha256_bytes(cover_bytes)
                 cover_media_type = cover.media_type
-            except Exception:
+            except Exception as exc:
                 cover_sha = None
                 cover_bytes = None
+                warnings.append(f"could not read EPUB cover; continuing without it: {exc}")
 
         try:
             info = BookInfo(
@@ -227,7 +230,8 @@ def load_book(path: str | Path) -> ParsedBook:
         nav = tuple(_flatten_toc(book.toc, source="nav"))
         outline = tuple(_flatten_toc(book.outline, source="outline"))
         return ParsedBook(info=info, documents=tuple(documents), nav=nav, outline=outline,
-                          cover_bytes=cover_bytes, cover_media_type=cover_media_type)
+                          cover_bytes=cover_bytes, cover_media_type=cover_media_type,
+                          warnings=tuple(warnings))
     finally:
         try:
             book.close()
