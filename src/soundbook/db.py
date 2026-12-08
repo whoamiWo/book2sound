@@ -88,20 +88,24 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
 
 def connect(path: str | Path) -> sqlite3.Connection:
     db = sqlite3.connect(str(path), timeout=30.0)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("PRAGMA busy_timeout=60000")
-    db.execute("PRAGMA foreign_keys=ON")
-    version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 0:
-        db.executescript(SCHEMA)
-    for target, migrate in MIGRATIONS:
-        if version < target:
-            migrate(db)
-            db.execute(f"PRAGMA user_version={target}")
-            version = target
-    db.commit()
-    return db
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA busy_timeout=60000")
+        db.execute("PRAGMA foreign_keys=ON")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            db.executescript(SCHEMA)
+        for target, migrate in MIGRATIONS:
+            if version < target:
+                migrate(db)
+                db.execute(f"PRAGMA user_version={target}")
+                version = target
+        db.commit()
+        return db
+    except BaseException:
+        db.close()
+        raise
 
 
 def upsert_book(db: sqlite3.Connection, info: BookInfo, *, status: str) -> None:

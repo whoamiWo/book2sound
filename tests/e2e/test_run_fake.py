@@ -673,6 +673,41 @@ def test_cover_is_atomically_published(book_path, home, monkeypatch):
     result = write_cover(book, home / "work")
     assert published == [(home / "work" / "cover.jpg", b"JPEG test payload")]
     assert result[0] == str(home / "work" / "cover.jpg")
+    (home / "work" / "cover.jpg").write_bytes(b"corrupted cover!!")
+    write_cover(book, home / "work")
+    assert len(published) == 2
+
+
+@need_ffmpeg
+def test_timeline_verification_timeout_preserves_output(book_path, home, monkeypatch):
+    import soundbook.pipeline as pipeline
+
+    monkeypatch.setenv("SOUNDBOOK_HOME", str(home / "home"))
+    monkeypatch.setenv("SOUNDBOOK_CACHE_DIR", str(home / "cache"))
+    from soundbook.config import Policies, ensure_dirs
+    from soundbook.db import connect
+    from soundbook.tts.base import synth_fingerprint_for
+    from soundbook.tts.fake import FakeBackend
+
+    ensure_dirs()
+    db = connect(home / "home" / "state.sqlite")
+    try:
+        tts = FakeBackend()
+        fingerprint = synth_fingerprint_for(tts.info(), tts.config)
+        prepared = pipeline.prepare(db, book_path, Policies(), synth_fp=fingerprint)
+        assert not pipeline.synthesize(db, prepared.book.info.book_id,
+                                      backend_factory=FakeBackend,
+                                      synth_fp=fingerprint).failed
+        monkeypatch.setattr("soundbook.assemble.m4b.verify_output",
+                            lambda *args: (_ for _ in ()).throw(
+                                RuntimeError("ffprobe timed out")))
+        result = pipeline.build_artifact(db, prepared.book, policies=Policies(),
+                                        output=home / "timed.m4b", allow_loudnorm=False)
+    finally:
+        db.close()
+    assert result.warnings == [
+        "could not verify chapter timeline: ffprobe timed out"]
+    assert (home / "timed.m4b").is_file()
 
 
 @need_ffmpeg

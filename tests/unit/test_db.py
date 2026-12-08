@@ -94,6 +94,37 @@ def test_schema_version_survives_reconnect(tmp_path):
         db.close()
 
 
+def test_connect_closes_database_when_migration_fails(tmp_path, monkeypatch):
+    import soundbook.db as db_module
+
+    closed = []
+
+    class TrackedConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def close(self):
+            closed.append(True)
+            self.connection.close()
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    real_connect = db_module.sqlite3.connect
+
+    def tracked(*args, **kwargs):
+        return TrackedConnection(real_connect(*args, **kwargs))
+
+    def fail(_):
+        raise RuntimeError("migration failed")
+
+    monkeypatch.setattr(db_module.sqlite3, "connect", tracked)
+    monkeypatch.setattr(db_module, "MIGRATIONS", [(2, fail)])
+    with pytest.raises(RuntimeError, match="migration failed"):
+        connect(tmp_path / "state.sqlite")
+    assert closed == [True]
+
+
 def test_unversioned_database_with_data_is_stamped_and_kept(tmp_path):
     """A pre-0.3.3 database (user_version=0) must migrate, not be recreated."""
 

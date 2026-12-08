@@ -40,7 +40,7 @@ from soundbook.segment.segmenter import segment_chapter
 from soundbook.util.atomic import atomic_write_bytes
 from soundbook.util.audio import flac_total_samples, pcm_to_flac
 from soundbook.util.disk import check_space
-from soundbook.util.hashing import sha256_file
+from soundbook.util.hashing import sha256_bytes, sha256_file
 
 ANCHOR_REASON_PREFIX = "anchor_"
 
@@ -293,7 +293,9 @@ def write_cover(book: ParsedBook, directory: str | Path) -> tuple[str, str] | No
     }.get((book.cover_media_type or "").lower(), ".img")
     path = Path(directory) / f"cover{suffix}"
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.is_file() or path.stat().st_size != len(book.cover_bytes):
+    if (not path.is_file()
+            or path.stat().st_size != len(book.cover_bytes)
+            or sha256_file(path) != sha256_bytes(book.cover_bytes)):
         atomic_write_bytes(path, book.cover_bytes)
     return str(path), book.info.cover_sha256 or ""
 

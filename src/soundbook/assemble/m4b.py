@@ -208,7 +208,7 @@ def assemble_m4b(
     # the file we just wrote instead of relying on test-only verification.
     try:
         problems = verify_output(out, timeline.spans)
-    except (CommandError, OSError) as exc:  # pragma: no cover - ffprobe missing
+    except RuntimeError as exc:
         problems = [f"could not verify chapter timeline: {exc}"]
     warnings.extend(problems)
 

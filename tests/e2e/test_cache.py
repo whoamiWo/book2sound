@@ -232,6 +232,14 @@ def test_cache_size_tolerates_file_disappearing_after_scan(home, monkeypatch):
     assert "0 files, 0.00 GB" in result.output
 
 
+def test_cache_prune_reports_corrupt_database(home):
+    (home / "home").mkdir(parents=True)
+    (home / "home" / "state.sqlite").write_text("not sqlite")
+    result = _invoke(["cache", "prune", "--unused"], home)
+    assert result.exit_code == 1, result.output
+    assert "cannot read state database" in result.output
+
+
 def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
 
