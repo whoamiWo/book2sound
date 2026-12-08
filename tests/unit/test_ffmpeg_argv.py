@@ -85,6 +85,17 @@ def test_audiobook_tags_are_written():
     assert "compilation=1" in joined
 
 
+def test_probe_chapters_rejects_invalid_payload(monkeypatch):
+    from soundbook.assemble.m4b import probe_chapters
+    from soundbook.util.process import CommandResult
+
+    monkeypatch.setattr("soundbook.assemble.m4b.run",
+                        lambda argv: CommandResult(argv=argv, returncode=0,
+                                                   stdout=b"{}", stderr=b""))
+    with pytest.raises(RuntimeError, match="invalid chapter metadata"):
+        probe_chapters("book.m4b")
+
+
 @pytest.mark.parametrize("bad", ["out.m4b", "a b.m4b"])
 def test_output_always_last_argument(bad):
     assert _argv(output=bad)[-1] == bad

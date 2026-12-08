@@ -23,28 +23,38 @@ class AudioError(RuntimeError):
     pass
 
 
-def flac_total_samples(path: str | Path) -> int | None:
-    """The 36-bit ``total_samples`` field of STREAMINFO, or None if unknown."""
+def flac_format(path: str | Path) -> tuple[int, int, int]:
+    """Return total samples, sample rate and channels from STREAMINFO."""
 
     with open(path, "rb") as handle:
         header = handle.read(4 + 4 + 34)
     if len(header) < 42 or header[:4] != b"fLaC":
         raise AudioError(f"not a native FLAC file: {path}")
     block_header = header[4:8]
-    block_type = block_header[0] & 0x7F
-    length = int.from_bytes(block_header[1:4], "big")
-    if block_type != 0 or length != 34:
+    if block_header[0] & 0x7F != 0 or int.from_bytes(block_header[1:4], "big") != 34:
         raise AudioError(f"FLAC streaminfo not first/valid in {path}")
-    streaminfo = header[8:42]
-    packed = int.from_bytes(streaminfo[10:18], "big")
-    total = packed & 0xFFFFFFFFF  # low 36 bits
-    return total or None
+    packed = int.from_bytes(header[18:26], "big")
+    samples = packed & 0xFFFFFFFFF
+    sample_rate = packed >> 44
+    channels = ((packed >> 41) & 0x7) + 1
+    return samples, sample_rate, channels
 
 
-def validate_flac(path: str | Path) -> int:
+def flac_total_samples(path: str | Path) -> int | None:
+    """The 36-bit ``total_samples`` field of STREAMINFO, or None if unknown."""
+
+    return flac_format(path)[0] or None
+
+
+def validate_flac(path: str | Path, *, sample_rate: int | None = None,
+                  channels: int | None = None) -> int:
     """Check sample metadata and decode every frame without retaining audio."""
 
-    samples = flac_total_samples(path)
+    samples, actual_rate, actual_channels = flac_format(path)
+    if sample_rate is not None and actual_rate != sample_rate:
+        raise AudioError(f"FLAC sample rate {actual_rate}, expected {sample_rate}: {path}")
+    if channels is not None and actual_channels != channels:
+        raise AudioError(f"FLAC has {actual_channels} channels, expected {channels}: {path}")
     if not samples:
         raise AudioError(f"FLAC has no samples: {path}")
     try:
@@ -89,7 +99,7 @@ def pcm_to_flac(
             "-c:a", "flac", "-compression_level", "5", "-f", "flac", tmp_name,
         ]
         run(argv, stdin=pcm)
-        got = flac_total_samples(tmp_name)
+        got = validate_flac(tmp_name, sample_rate=sample_rate, channels=channels)
         if got != want:
             raise AudioError(f"FLAC sample count mismatch: wrote {got}, expected {want}")
         with open(tmp_name, "rb") as handle:

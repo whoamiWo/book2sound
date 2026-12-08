@@ -301,10 +301,22 @@ def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     assert cached.is_file()
 
 
+def test_cache_verify_does_not_delete_when_decoder_times_out(home, monkeypatch):
+    cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
+
+    def timeout(*args, **kwargs):
+        raise RuntimeError("command timed out")
+
+    monkeypatch.setattr("soundbook.util.audio.run", timeout)
+    result = _invoke(["cache", "verify", "--prune"], home)
+    assert result.exit_code == 1
+    assert cached.is_file()
+
+
 def test_cache_verify_prune_deletes_unreadable_flac(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
     monkeypatch.setattr(
-        "soundbook.util.audio.flac_total_samples",
+        "soundbook.util.audio.flac_format",
         lambda path: (_ for _ in ()).throw(PermissionError("denied")))
     result = _invoke(["cache", "verify", "--prune"], home)
     assert result.exit_code == 0, result.output

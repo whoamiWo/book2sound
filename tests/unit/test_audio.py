@@ -61,6 +61,14 @@ def test_validate_flac_rejects_truncated_audio(tmp_path):
         validate_flac(target)
 
 
+def test_validate_flac_rejects_wrong_format(tmp_path):
+    from soundbook.util.audio import validate_flac
+
+    target = write_silence_flac(tmp_path / "wrong-rate.flac", 24000, sample_rate=12000)
+    with pytest.raises(AudioError, match="sample rate 12000, expected 24000"):
+        validate_flac(target, sample_rate=24000, channels=1)
+
+
 def test_pcm_to_flac_preserves_valid_cache_when_encoding_fails(tmp_path, monkeypatch):
     target = tmp_path / "audio.flac"
     pcm_to_flac(silence_pcm(240), target)

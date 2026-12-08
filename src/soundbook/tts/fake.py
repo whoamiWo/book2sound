@@ -7,6 +7,8 @@ audio is silence, which is exactly why loudnorm must be skipped for it.
 
 from __future__ import annotations
 
+import math
+
 from soundbook.config import TTSConfig
 from soundbook.models import EngineInfo
 from soundbook.util.audio import silence_pcm
@@ -19,6 +21,8 @@ MAX_MS = 30_000
 class FakeBackend:
     def __init__(self, config: TTSConfig | None = None) -> None:
         self.config = config or TTSConfig()
+        if not math.isfinite(self.config.rate) or self.config.rate <= 0:
+            raise ValueError("TTS rate must be a finite positive number")
 
     def info(self) -> EngineInfo:
         return EngineInfo(
@@ -30,7 +34,7 @@ class FakeBackend:
         )
 
     def duration_ms(self, text: str) -> int:
-        rate = self.config.rate or 1.0
+        rate = self.config.rate
         return max(MIN_MS, min(MAX_MS, int(len(text) * MS_PER_CHAR / rate)))
 
     def synth(self, text: str) -> bytes:

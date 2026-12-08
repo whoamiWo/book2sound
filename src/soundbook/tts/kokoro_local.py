@@ -9,6 +9,7 @@ exit code 4 when the extra is missing, without paying for a model load twice
 
 from __future__ import annotations
 
+import math
 import os
 
 from soundbook.config import TTSConfig
@@ -25,6 +26,8 @@ _MISSING = (
 class KokoroBackend:
     def __init__(self, config: TTSConfig | None = None) -> None:
         self.config = config or TTSConfig()
+        if not math.isfinite(self.config.rate) or self.config.rate <= 0:
+            raise ValueError("TTS rate must be a finite positive number")
         self._voice = self.config.voice or os.environ.get("SOUNDBOOK_KOKORO_VOICE") or DEFAULT_VOICE
         self._lang_code = os.environ.get("SOUNDBOOK_KOKORO_LANG") or lang_code_for(self._voice)
         self._pipeline = None
@@ -67,4 +70,6 @@ class KokoroBackend:
             array = audio.detach().cpu().numpy() if hasattr(audio, "detach") else np.asarray(audio)
             pcm = np.clip(array, -1.0, 1.0)
             chunks.append((pcm * 32767.0).astype("<i2").tobytes())
+        if not chunks:
+            raise RuntimeError("Kokoro returned no audio")
         return b"".join(chunks)

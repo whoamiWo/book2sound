@@ -650,7 +650,7 @@ def cache_verify(prune: bool) -> None:
     """Check cached FLACs; optionally delete corrupt or unreadable ones."""
 
     config.ensure_dirs()
-    from soundbook.util.audio import validate_flac
+    from soundbook.util.audio import AudioError, validate_flac
 
     files = _cache_files()
     if prune:
@@ -661,13 +661,15 @@ def cache_verify(prune: bool) -> None:
         unreadable: list[Path] = []
         for path in files:
             try:
-                samples = validate_flac(path)
+                samples = validate_flac(path, sample_rate=24_000, channels=1)
             except OSError as exc:
                 unreadable.append(path)
                 click.echo(f"could not read {path}: {exc}", err=True)
                 continue
-            except Exception:  # noqa: BLE001 - malformed FLAC structure
+            except AudioError:
                 samples = None
+            except RuntimeError as exc:
+                _fail(f"cannot verify cache: {exc}", EXIT_ERROR)
             if not samples:
                 corrupt.append(path)
         click.echo(f"{len(files)} file(s) scanned, {len(corrupt)} corrupt, "
