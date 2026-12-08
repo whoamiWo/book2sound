@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 
@@ -20,9 +21,11 @@ def _fsync_dir(directory: Path) -> None:
 def atomic_write_bytes(path: str | Path, data: bytes, mode: int = 0o644) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + f".{os.getpid()}.tmp")
+    fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp",
+                                    dir=target.parent)
+    tmp = Path(tmp_name)
     try:
-        with open(tmp, "wb") as handle:
+        with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())

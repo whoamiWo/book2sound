@@ -207,6 +207,13 @@ def synthesize(
     # is often on a different mount than the cache.
     check_space(cache_dir(), chars_pending, 0)
 
+    # Rows may share a key both within this run and after an earlier partial
+    # failure. Submit one synthesis per key, then publish it to every row.
+    groups: dict[str, list] = {}
+    for row in rows:
+        key = make_audio_key(row["text"], synth_fp)
+        groups.setdefault(key, []).append(row)
+
     local = threading.local()
     cancelled = threading.Event()
 
@@ -215,18 +222,18 @@ def synthesize(
             local.instance = backend_factory()
         return local.instance
 
-    def work(row) -> dict:
+    def work(key: str, group: list) -> dict:
+        row = group[0]
         if cancelled.is_set():
-            return {"row": row, "key": None, "path": None, "n_samples": None,
+            return {"key": key, "rows": group, "path": None, "n_samples": None,
                     "error": "cancelled", "cached": False}
-        key = make_audio_key(row["text"], synth_fp)
         target = audio_path(key)
         # A cached FLAC from an earlier run is reused verbatim: switching back
         # to a previous voice must cost zero synthesis (plan §5).
         if target.is_file():
             cached = _cached_samples(target)
             if cached is not None:
-                return {"row": row, "key": key, "path": str(target),
+                return {"key": key, "rows": group, "path": str(target),
                         "n_samples": cached, "error": None, "cached": True}
         last_error = "unknown error"
         for attempt in range(max_retries):
@@ -239,35 +246,35 @@ def synthesize(
                 got = flac_total_samples(target)
                 if got != expected:
                     raise RuntimeError(f"FLAC sample mismatch: {got} != {expected}")
-                return {"row": row, "key": key, "path": str(target),
+                return {"key": key, "rows": group, "path": str(target),
                         "n_samples": expected, "error": None, "cached": False}
             except Exception as exc:  # noqa: BLE001 - reported, then retried
                 last_error = f"{type(exc).__name__}: {exc}"
                 if attempt + 1 < max_retries:
                     time.sleep(min(2.0, 0.25 * (2 ** attempt)))
-        return {"row": row, "key": key, "path": None, "n_samples": None,
+        return {"key": key, "rows": group, "path": None, "n_samples": None,
                 "error": last_error, "cached": False}
 
     pool = ThreadPoolExecutor(max_workers=max(1, jobs))
-    futures = [pool.submit(work, row) for row in rows]
+    futures = [pool.submit(work, key, group) for key, group in groups.items()]
     try:
         for future in as_completed(futures):
             result = future.result()
-            row = result["row"]
-            if result["error"]:
-                mark_failed(db, book_id, row["chapter_idx"], row["seg_idx"],
-                            result["error"], terminal=True)
-                report.failed.append((row["chapter_idx"], row["seg_idx"],
-                                      result["error"]))
-            else:
-                mark_done(db, book_id, row["chapter_idx"], row["seg_idx"],
-                          result["key"], result["path"], result["n_samples"])
-                report.done += 1
-                if result.get("cached"):
-                    report.cached += 1
-            db.commit()
-            if progress:
-                progress(report.done + len(report.failed), report.total)
+            for row in result["rows"]:
+                if result["error"]:
+                    mark_failed(db, book_id, row["chapter_idx"], row["seg_idx"],
+                                result["error"], terminal=True)
+                    report.failed.append((row["chapter_idx"], row["seg_idx"],
+                                          result["error"]))
+                else:
+                    mark_done(db, book_id, row["chapter_idx"], row["seg_idx"],
+                              result["key"], result["path"], result["n_samples"])
+                    report.done += 1
+                    if result.get("cached"):
+                        report.cached += 1
+                db.commit()
+                if progress:
+                    progress(report.done + len(report.failed), report.total)
     except BaseException:
         # Queued work can be cancelled, but running threads must finish before
         # the caller releases its book lock and closes the database.

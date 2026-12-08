@@ -92,7 +92,7 @@ def test_cache_deletion_is_blocked_during_synthesis(home):
 
     locks = home / "home" / "locks"
     locks.mkdir(parents=True, exist_ok=True)
-    lock = FileLock(str(locks / "synthesis.lock"))
+    lock = FileLock(str(home / "synthesis.lock"))
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
     lock.acquire(timeout=0)
     try:
@@ -109,6 +109,29 @@ def test_cache_deletion_is_blocked_during_synthesis(home):
     for result in (read_only, dry_run):
         assert result.exit_code == 0, result.output
     assert cached.is_file()
+
+
+def test_shared_cache_locks_across_state_directories(home):
+    from filelock import FileLock
+
+    lock = FileLock(str(home / "synthesis.lock"))
+    lock.acquire(timeout=0)
+    try:
+        result = _invoke(["cache", "prune", "--older-than", "0"], home)
+        assert result.exit_code == 1
+        other = home / "other"
+        other.mkdir()
+        from click.testing import CliRunner
+
+        from soundbook.cli import cli
+        result = CliRunner().invoke(
+            cli, ["cache", "prune", "--older-than", "0"],
+            env={"SOUNDBOOK_HOME": str(other), "SOUNDBOOK_CACHE_DIR": str(home / "cache")},
+            catch_exceptions=False)
+        assert result.exit_code == 1, result.output
+        assert "while synthesis is running" in result.output
+    finally:
+        lock.release()
 
 
 def test_prune_work_drops_leftover_directories(home):
@@ -140,7 +163,7 @@ def test_prune_work_is_blocked_during_synthesis(home):
     work = home / "home" / "work" / "deadbook"
     work.mkdir(parents=True)
     (work / "concat.txt").write_text("x")
-    lock = FileLock(str(locks / "synthesis.lock"))
+    lock = FileLock(str(home / "synthesis.lock"))
     lock.acquire(timeout=0)
     try:
         blocked = _invoke(["cache", "prune-work"], home)

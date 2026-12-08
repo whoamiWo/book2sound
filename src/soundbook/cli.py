@@ -77,6 +77,11 @@ def _acquire_lock(lock: FileLock, message: str) -> None:
         _fail(message, EXIT_ERROR)
 
 
+def _synthesis_lock() -> FileLock:
+    """Mutual exclusion must follow a shared cache, not each state directory."""
+    return FileLock(str(config.cache_dir().parent / "synthesis.lock"))
+
+
 def _format_duration(seconds: float) -> str:
     """``1h02m`` / ``3m40s`` / ``45s`` for progress ETAs."""
 
@@ -209,7 +214,7 @@ def doctor() -> None:
 
 
 @cli.command()
-@click.argument("book", type=click.Path(exists=True, dir_okay=False))
+@click.argument("book", type=click.Path(dir_okay=False))
 @click.option("--json", "as_json", is_flag=True, help="machine-readable output")
 @click.option("--include-front-matter", is_flag=True,
               help="count skippable front/back matter as chapters")
@@ -537,7 +542,7 @@ def cache_prune(days: int | None, unused: bool, dry_run: bool) -> None:
     if days is not None and days < 0:
         _fail(f"--older-than must be 0 or more, got {days}", EXIT_ERROR)
     if not dry_run:
-        lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+        lock = _synthesis_lock()
         _acquire_lock(lock, "cannot prune the cache while synthesis is running")
     referenced: set[str] = set()
     try:
@@ -603,7 +608,7 @@ def cache_prune_work(dry_run: bool) -> None:
     config.ensure_dirs()
     lock = None
     if not dry_run:
-        lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+        lock = _synthesis_lock()
         _acquire_lock(lock, "cannot clean work dirs while synthesis is running")
     removed = 0
     freed = 0
@@ -640,7 +645,7 @@ def cache_verify(prune: bool) -> None:
 
     files = _cache_files()
     if prune:
-        lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+        lock = _synthesis_lock()
         _acquire_lock(lock, "cannot prune the cache while synthesis is running")
     try:
         corrupt: list[Path] = []
@@ -765,7 +770,7 @@ def _valid_bitrate(value: str) -> bool:
 
 
 @cli.command()
-@click.argument("book", type=click.Path(exists=True, dir_okay=False))
+@click.argument("book", type=click.Path(dir_okay=False))
 @click.option("--out", "-o", type=click.Path(dir_okay=False), help="output .m4b path")
 @click.option("--tts", "tts_name", default="fake",
               type=click.Choice(["fake", "kokoro", "openai_compat"]))
@@ -809,7 +814,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
         _fail("output path must not be the input EPUB", EXIT_INPUT)
     book_id = None
     lock = None
-    synthesis_lock = FileLock(str(config.locks_dir() / "synthesis.lock"))
+    synthesis_lock = _synthesis_lock()
     db = _open_db()
 
     try:

@@ -447,6 +447,42 @@ def test_duplicate_uncached_segments_charge_disk_space_once(book_path, home, mon
 
 
 @need_ffmpeg
+def test_duplicate_segments_synthesize_once(book_path, home, monkeypatch):
+    import threading
+
+    from soundbook import config
+    from soundbook.db import connect
+    from soundbook.pipeline import prepare, synthesize
+    from soundbook.tts.base import synth_fingerprint_for
+    from soundbook.tts.fake import FakeBackend
+
+    config.ensure_dirs()
+    tts = FakeBackend()
+    fp = synth_fingerprint_for(tts.info(), tts.config)
+    db = connect(config.db_path())
+    calls = []
+    lock = threading.Lock()
+
+    class CountingBackend(FakeBackend):
+        def synth(self, text):
+            with lock:
+                calls.append(text)
+            return super().synth(text)
+
+    try:
+        prepared = prepare(db, book_path, config.Policies(), write_segments=True,
+                           synth_fp=fp)
+        report = synthesize(db, prepared.book.info.book_id,
+                            backend_factory=CountingBackend, synth_fp=fp, jobs=4)
+        assert report.failed == []
+        assert len(calls) == len(set(calls))
+        rows = db.execute("SELECT audio_path FROM segments").fetchall()
+        assert all(Path(row["audio_path"]).is_file() for row in rows)
+    finally:
+        db.close()
+
+
+@need_ffmpeg
 def test_non_default_output_sample_rate_keeps_the_timeline_accurate(book_path, home):
     """Segments stay 24 kHz; only the finished M4B is resampled (ADR-025)."""
 

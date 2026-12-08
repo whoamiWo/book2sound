@@ -87,6 +87,16 @@ def test_unreadable_book_exits_3(home, monkeypatch, command):
     assert "cannot read" in result.output
 
 
+@pytest.mark.parametrize("command", ["inspect", "run", "status"])
+def test_missing_book_exits_3(home, command):
+    args = [command, str(home / "missing.epub")]
+    if command == "run":
+        args += ["--tts", "fake"]
+    result = _invoke(args, home)
+    assert result.exit_code == 3, result.output
+    assert "cannot read" in result.output
+
+
 def test_not_an_epub_exits_3(home):
     bogus = home / "not-a-book.epub"
     bogus.write_text("this is not a zip file", encoding="utf-8")
