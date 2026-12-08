@@ -138,7 +138,7 @@ def synth_fingerprint(
             "model_id": model_id,
             "model_version": model_version,
             "voice": voice,
-            "rate": round(float(rate), 4),
+            "rate": float(rate),
             "sample_rate": sample_rate,
             "audio_format_version": audio_format_version,
         }

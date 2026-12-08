@@ -32,6 +32,13 @@ def test_synth_fingerprint_changes_with_voice_and_rate():
     assert len({base, other_voice, other_rate}) == 3
 
 
+def test_synth_fingerprint_does_not_round_away_small_rate_changes():
+    kwargs = dict(backend="fake", model_id="m", model_version="1",
+                  voice="v", sample_rate=24000)
+    assert synth_fingerprint(rate=1.00001, **kwargs) != synth_fingerprint(
+        rate=1.00002, **kwargs)
+
+
 def test_canonical_json_stable_ordering():
     a = canonical_json({"b": 1, "a": [1, 2], "中": "文"})
     b = canonical_json({"中": "文", "a": [1, 2], "b": 1})

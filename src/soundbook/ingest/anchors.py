@@ -13,7 +13,6 @@ the block parser drops entirely (empty anchors).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 
 from lxml import etree
 
@@ -43,7 +42,6 @@ class Anchor:
     prefix: str
 
 
-@lru_cache(maxsize=32)
 def lxml_anchors(payload: bytes) -> tuple[Anchor, ...]:
     """Every ``//*[@id]`` in document order, with its text prefix (path B)."""
 

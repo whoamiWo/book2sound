@@ -121,6 +121,13 @@ def test_status_json(book_path, home):
     assert payload["failed"] == []
 
 
+def test_doctor_checks_selected_tts_backend(home):
+    result = _invoke(["doctor", "--tts", "kokoro"], home)
+    assert result.exit_code == 1
+    assert "install epub2m4b[kokoro]" in result.output
+    assert _invoke(["doctor", "--tts", "fake"], home).exit_code == 0
+
+
 def test_doctor_never_fails_on_missing_inputs(home):
     result = _invoke(["doctor"], home)
     assert result.exit_code in (0, 1)

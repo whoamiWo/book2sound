@@ -14,6 +14,18 @@ def _segment(paras=PARAS, title="第1章 风雪"):
     return segment_paragraphs(0, title, paras, SegmentPolicy())
 
 
+def test_nonpositive_limits_are_rejected_instead_of_looping():
+    import pytest
+
+    with pytest.raises(ValueError, match="limits must be positive"):
+        segment_paragraphs(0, None, ["正文"], SegmentPolicy(hard_max_chars=0))
+
+
+def test_english_sentence_boundary_keeps_a_word_separator():
+    segments = segment_paragraphs(0, None, ["Hello. World."], SegmentPolicy())
+    assert [s.text for s in segments] == ["Hello. World."]
+
+
 def test_deterministic():
     first = [(s.seg_idx, s.text, s.pause_after_ms) for s in _segment()]
     second = [(s.seg_idx, s.text, s.pause_after_ms) for s in _segment()]

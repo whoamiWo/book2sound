@@ -69,7 +69,9 @@ def _pack(sentences: list[str], target: int, hard_max: int) -> list[str]:
             if not buf:
                 buf = piece
             elif len(buf) + len(piece) <= target:
-                buf += piece
+                separator = " " if buf[-1:] in ".!?" and piece[:1].isascii() \
+                    and piece[:1].isalpha() else ""
+                buf += separator + piece
             else:
                 segments.append(buf)
                 buf = piece
@@ -85,6 +87,11 @@ def segment_paragraphs(
     policy: SegmentPolicy | None = None,
 ) -> list[SegmentDraft]:
     policy = policy or SegmentPolicy()
+    if policy.target_chars <= 0 or policy.hard_max_chars <= 0:
+        raise ValueError("segment character limits must be positive")
+    pauses = (policy.sentence_pause_ms, policy.paragraph_pause_ms, policy.chapter_pause_ms)
+    if any(pause < 0 for pause in pauses):
+        raise ValueError("segment pauses must not be negative")
     drafts: list[SegmentDraft] = []
 
     if policy.speak_titles and title and title.strip():

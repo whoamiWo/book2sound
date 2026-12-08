@@ -86,14 +86,13 @@ def test_path_b_long_prefix_still_aligns():
     assert resolve_anchor(doc, "m", payload=payload) == 2
 
 
-def test_lxml_anchors_is_cached_per_payload():
+def test_lxml_anchors_does_not_retain_document_payloads():
     from soundbook.ingest.anchors import lxml_anchors
 
     payload = b"<html><body><p id=\"a\">text here</p></body></html>"
-    lxml_anchors.cache_clear()
     first = lxml_anchors(payload)
-    assert lxml_anchors(payload) is first
-    assert lxml_anchors.cache_info().hits >= 1
+    assert lxml_anchors(payload) == first
+    assert not hasattr(lxml_anchors, "cache_clear")
 
 
 def test_loader_stores_chapter_payload(tmp_path):

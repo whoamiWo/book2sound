@@ -193,10 +193,29 @@ def _doctor_report() -> tuple[list[str], list[str], list[str]]:
 
 
 @cli.command()
-def doctor() -> None:
+@click.option("--tts", type=click.Choice(["fake", "openai", "kokoro"]),
+              help="Also check the selected TTS backend's local dependencies.")
+def doctor(tts: str | None) -> None:
     """Check ffmpeg, writable home and free space. Never writes the database."""
 
     ok, warn, bad = _doctor_report()
+    if tts == "kokoro":
+        import importlib.util
+
+        missing = [name for name in ("numpy", "kokoro")
+                   if importlib.util.find_spec(name) is None]
+        if missing:
+            bad.append(f"kokoro: missing {', '.join(missing)}; "
+                       f"install {DIST_NAME}[kokoro]")
+        else:
+            ok.append("kokoro: dependencies available (model is loaded on first synthesis)")
+    elif tts == "openai":
+        from soundbook.tts.openai_compat import OpenAICompatBackend
+
+        backend = OpenAICompatBackend(config.tts_config("openai"))
+        ok.append(f"openai_compat: configured for {backend._url} (not contacted)")
+    elif tts == "fake":
+        ok.append("fake: available")
     for line in ok:
         click.echo(f"  ok   {line}")
     for line in warn:

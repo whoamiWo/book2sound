@@ -23,7 +23,8 @@ ffmpeg -version                            # ffmpeg + ffprobe are required
 ## Use
 
 ```bash
-epub2m4b doctor                      # check environment (never touches the DB)
+epub2m4b doctor                      # check core environment (never touches the DB)
+epub2m4b doctor --tts kokoro         # also check optional local TTS dependencies
 epub2m4b inspect book.epub           # show chaptering strategy and segment counts
 epub2m4b inspect book.epub --json    # machine-readable version
 epub2m4b voices                      # list Kokoro voices (no model download)
