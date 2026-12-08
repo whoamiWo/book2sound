@@ -217,6 +217,21 @@ def test_status_closes_database_when_book_is_unknown(book_path, home, monkeypatc
     assert closed
 
 
+def test_cache_size_tolerates_file_disappearing_after_scan(home, monkeypatch):
+    cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
+    original = type(cached).stat
+
+    def disappearing_stat(self, **kwargs):
+        if self == cached:
+            raise FileNotFoundError("removed by another process")
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(type(cached), "stat", disappearing_stat)
+    result = _invoke(["cache", "size"], home)
+    assert result.exit_code == 0, result.output
+    assert "0 files, 0.00 GB" in result.output
+
+
 def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
 
@@ -231,16 +246,18 @@ def test_cache_prune_reports_deletion_failure(home, monkeypatch):
     assert cached.is_file()
 
 
-def test_cache_verify_does_not_delete_unreadable_flac(home, monkeypatch):
+def test_cache_verify_prune_deletes_unreadable_flac(home, monkeypatch):
     cached = _make_valid_flac(home / "cache" / "zz" / "cached.flac")
     monkeypatch.setattr(
         "soundbook.util.audio.flac_total_samples",
-        lambda path: (_ for _ in ()).throw(PermissionError("temporary denial")))
+        lambda path: (_ for _ in ()).throw(PermissionError("denied")))
     result = _invoke(["cache", "verify", "--prune"], home)
     assert result.exit_code == 0, result.output
-    assert "0 corrupt" in result.output
+    assert "1 unreadable" in result.output
     assert "could not read" in result.output
-    assert cached.is_file()
+    assert "deleted 1 unreadable/corrupt file(s)" in result.output
+    assert not cached.exists()
+    assert not cached.parent.exists()
 
 
 def test_cache_prune_without_options_is_an_error(home):

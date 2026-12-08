@@ -478,12 +478,17 @@ def cache_size() -> None:
     """Show how much space the FLAC cache uses."""
 
     config.ensure_dirs()
-    files = _cache_files()
-    total = sum(f.stat().st_size for f in files)
+    stats = []
+    for path in _cache_files():
+        try:
+            stats.append(path.stat())
+        except OSError:
+            continue
+    total = sum(stat.st_size for stat in stats)
     click.echo(f"{config.cache_dir()}")
-    click.echo(f"  {len(files)} files, {total / 1e9:.2f} GB")
-    if files:
-        oldest = min(f.stat().st_mtime for f in files)
+    click.echo(f"  {len(stats)} files, {total / 1e9:.2f} GB")
+    if stats:
+        oldest = min(stat.st_mtime for stat in stats)
         click.echo(f"  oldest: {time.strftime('%Y-%m-%d', time.localtime(oldest))}")
     work_dirs, work_bytes = _work_leftovers()
     if work_dirs:
@@ -628,7 +633,7 @@ def cache_prune_work(dry_run: bool) -> None:
 @cache.command("verify")
 @click.option("--prune", is_flag=True, help="delete corrupt/unreadable FLAC files")
 def cache_verify(prune: bool) -> None:
-    """Check every cached FLAC's STREAMINFO; optionally delete the corrupt ones."""
+    """Check cached FLACs; optionally delete corrupt or unreadable ones."""
 
     config.ensure_dirs()
     from soundbook.util.audio import flac_total_samples
@@ -651,7 +656,8 @@ def cache_verify(prune: bool) -> None:
                 samples = None
             if not samples:
                 corrupt.append(path)
-        click.echo(f"{len(files)} file(s) scanned, {len(corrupt)} corrupt")
+        click.echo(f"{len(files)} file(s) scanned, {len(corrupt)} corrupt, "
+                   f"{len(unreadable)} unreadable")
         for path in corrupt[:20]:
             click.echo(f"  {path}", err=True)
         if len(corrupt) > 20:
@@ -659,14 +665,14 @@ def cache_verify(prune: bool) -> None:
         if prune:
             deleted = 0
             failed = 0
-            for path in corrupt:
+            for path in corrupt + unreadable:
                 try:
                     path.unlink()
                     deleted += 1
                 except OSError as exc:
                     failed += 1
                     click.echo(f"could not delete {path}: {exc}", err=True)
-            click.echo(f"deleted {deleted} corrupt file(s)")
+            click.echo(f"deleted {deleted} unreadable/corrupt file(s)")
             for shard in config.cache_dir().glob("??"):
                 try:
                     shard.rmdir()

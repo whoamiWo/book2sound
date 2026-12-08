@@ -37,6 +37,7 @@ from soundbook.ingest.clean import clean_paragraphs, repeated_headers, warnings_
 from soundbook.ingest.loader import ParsedBook, load_book
 from soundbook.models import ChapterDraft, SegmentDraft
 from soundbook.segment.segmenter import segment_chapter
+from soundbook.util.atomic import atomic_write_bytes
 from soundbook.util.audio import flac_total_samples, pcm_to_flac
 from soundbook.util.disk import check_space
 from soundbook.util.hashing import sha256_file
@@ -195,8 +196,12 @@ def synthesize(
     if not rows:
         return report
 
-    chars_pending = sum(len(r["text"]) for r in rows
-                        if _cached_samples(audio_path(make_audio_key(r["text"], synth_fp))) is None)
+    # Duplicate rows share one FLAC, so their pending bytes must be charged once.
+    uncached_texts = {
+        r["text"] for r in rows
+        if _cached_samples(audio_path(make_audio_key(r["text"], synth_fp))) is None
+    }
+    chars_pending = sum(len(text) for text in uncached_texts)
     # Only the FLAC cache lives on this filesystem; the finished M4B estimate is
     # checked against the *output* directory in build_artifact, because output
     # is often on a different mount than the cache.
@@ -289,7 +294,7 @@ def write_cover(book: ParsedBook, directory: str | Path) -> tuple[str, str] | No
     path = Path(directory) / f"cover{suffix}"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.is_file() or path.stat().st_size != len(book.cover_bytes):
-        path.write_bytes(book.cover_bytes)
+        atomic_write_bytes(path, book.cover_bytes)
     return str(path), book.info.cover_sha256 or ""
 
 

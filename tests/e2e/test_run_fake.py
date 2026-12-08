@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -416,6 +418,35 @@ def test_cached_synthesis_does_not_require_new_flac_space(book_path, home, monke
 
 
 @need_ffmpeg
+def test_duplicate_uncached_segments_charge_disk_space_once(book_path, home, monkeypatch):
+    from soundbook import config
+    from soundbook.db import connect
+    from soundbook.pipeline import prepare, synthesize
+    from soundbook.tts.base import synth_fingerprint_for
+    from soundbook.tts.fake import FakeBackend
+
+    config.ensure_dirs()
+    tts = FakeBackend()
+    fp = synth_fingerprint_for(tts.info(), tts.config)
+    db = connect(config.db_path())
+    try:
+        prepared = prepare(db, book_path, config.Policies(), write_segments=True,
+                           synth_fp=fp)
+        rows = db.execute("SELECT text, COUNT(*) AS n FROM segments GROUP BY text").fetchall()
+        assert any(row["n"] > 1 for row in rows)
+        seen = []
+        monkeypatch.setattr("soundbook.pipeline.check_space",
+                            lambda path, pending, total: seen.append(pending))
+        assert synthesize(db, prepared.book.info.book_id,
+                          backend_factory=FakeBackend, synth_fp=fp).failed == []
+    finally:
+        db.close()
+    unique_pending = sum(len(row["text"]) for row in rows)
+    assert seen == [unique_pending]
+    assert unique_pending < sum(len(row["text"]) * row["n"] for row in rows)
+
+
+@need_ffmpeg
 def test_non_default_output_sample_rate_keeps_the_timeline_accurate(book_path, home):
     """Segments stay 24 kHz; only the finished M4B is resampled (ADR-025)."""
 
@@ -622,6 +653,26 @@ def test_unowned_existing_output_requires_overwrite(book_path, home):
     assert allowed.exit_code == 0, allowed.output
     assert "wrote" in allowed.output
     assert notes.read_bytes()[:4] != "重要".encode()[:4]
+
+
+def test_cover_is_atomically_published(book_path, home, monkeypatch):
+    from soundbook.ingest.loader import load_book
+    from soundbook.pipeline import write_cover
+
+    monkeypatch.setenv("SOUNDBOOK_HOME", str(home / "home"))
+    monkeypatch.setenv("SOUNDBOOK_CACHE_DIR", str(home / "cache"))
+    book = replace(load_book(book_path), cover_bytes=b"JPEG test payload",
+                   cover_media_type="image/jpeg")
+    published = []
+
+    def record(path, data, mode=0o644):
+        published.append((Path(path), data))
+        return Path(path)
+
+    monkeypatch.setattr("soundbook.pipeline.atomic_write_bytes", record)
+    result = write_cover(book, home / "work")
+    assert published == [(home / "work" / "cover.jpg", b"JPEG test payload")]
+    assert result[0] == str(home / "work" / "cover.jpg")
 
 
 @need_ffmpeg
