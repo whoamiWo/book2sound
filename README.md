@@ -3,6 +3,8 @@
 [![CI](https://github.com/whoamiWo/book2sound/actions/workflows/ci.yml/badge.svg)](https://github.com/whoamiWo/book2sound/actions/workflows/ci.yml)
 
 Chinese EPUB → chaptered **M4B** audiobook, as a single resumable CLI.
+EPUB inputs are limited to 2 GiB total uncompressed content, 256 MiB per ZIP member,
+and 10,000 members. Cached FLACs are fully decoded before reuse or `cache verify`.
 
 - **Chaptering**: nav → nav+hybrid → outline → spine, with a vetoer that rejects implausible cuts and records *why* (see `epub2m4b inspect --json`).
 - **Resumable**: every segment is cached by `sha256(text + synth_fingerprint)`. Interrupt with Ctrl-C / SIGKILL and rerun — finished segments are never redone.
@@ -36,7 +38,7 @@ epub2m4b cache prune --unused --allow-shared-cache-prune # after confirming excl
 epub2m4b cache prune-work                # drop leftover per-book work/ directories
 ```
 
-Options on `run`: `--voice`, `--rate`, `--jobs`, `--max-retries`, `--endpoint` (for `openai_compat`; must be an http(s) URL, otherwise the run stops with exit code 4), `--bitrate` (AAC, e.g. `64k`/`1.5M`; validated before synthesis), `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an existing output file that `run` does not own: another book's artifact, or a file it never recorded). Progress lines include synthesis rate and ETA.
+Options on `run`: `--voice`, `--rate`, `--jobs` (1–128), `--max-retries` (1–1000), `--endpoint` (for `openai_compat`; must be an http(s) URL, otherwise the run stops with exit code 4), `--bitrate` (AAC, e.g. `64k`/`1.5M`; validated before synthesis), `--no-loudnorm`, `--no-speak-titles`, `--include-front-matter`, `--allow-incomplete`, `--overwrite` (replace an existing output file that `run` does not own: another book's artifact, or a file it never recorded). Progress lines include synthesis rate and ETA.
 
 External `ffmpeg`/`ffprobe` commands time out after 3600 seconds by default; set `SOUNDBOOK_FFMPEG_TIMEOUT` (finite positive seconds) to adjust this bound. A timeout kills the whole process group, including helper child processes. An empty TTS endpoint is rejected rather than silently using the default endpoint.
 

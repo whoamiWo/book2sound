@@ -51,6 +51,16 @@ def test_pcm_to_flac_replaces_corrupt_read_only_cache(tmp_path):
         target.chmod(0o644)
 
 
+def test_validate_flac_rejects_truncated_audio(tmp_path):
+    from soundbook.util.audio import validate_flac
+
+    target = tmp_path / "truncated.flac"
+    write_silence_flac(target, 24000)
+    target.write_bytes(target.read_bytes()[:len(target.read_bytes()) // 2])
+    with pytest.raises(AudioError):
+        validate_flac(target)
+
+
 def test_pcm_to_flac_preserves_valid_cache_when_encoding_fails(tmp_path, monkeypatch):
     target = tmp_path / "audio.flac"
     pcm_to_flac(silence_pcm(240), target)

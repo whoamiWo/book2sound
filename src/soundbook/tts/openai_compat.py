@@ -84,6 +84,8 @@ class OpenAICompatBackend:
                     declared_size = int(declared) if declared is not None else None
                 except ValueError:
                     declared_size = None
+                if declared_size is not None and declared_size < 0:
+                    raise RuntimeError("TTS response has an invalid Content-Length")
                 if declared_size is not None and declared_size > MAX_RESPONSE_BYTES:
                     raise RuntimeError(
                         f"TTS response exceeds {MAX_RESPONSE_BYTES // (1024 * 1024)} MiB")

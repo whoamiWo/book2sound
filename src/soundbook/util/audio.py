@@ -41,6 +41,19 @@ def flac_total_samples(path: str | Path) -> int | None:
     return total or None
 
 
+def validate_flac(path: str | Path) -> int:
+    """Check sample metadata and decode every frame without retaining audio."""
+
+    samples = flac_total_samples(path)
+    if not samples:
+        raise AudioError(f"FLAC has no samples: {path}")
+    try:
+        run(["ffmpeg", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"])
+    except CommandError as exc:
+        raise AudioError(f"FLAC decode failed: {path}") from exc
+    return samples
+
+
 def pcm_to_flac(
     pcm: bytes,
     path: str | Path,

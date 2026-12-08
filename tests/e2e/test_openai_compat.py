@@ -168,6 +168,31 @@ def test_openai_compat_rejects_oversized_stream(home, monkeypatch):
 
 
 @need_ffmpeg
+def test_openai_compat_rejects_negative_content_length(home, monkeypatch):
+    from soundbook.config import TTSConfig
+    from soundbook.tts.openai_compat import OpenAICompatBackend
+
+    class Response:
+        headers = {"Content-Length": "-1"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            return b""
+
+    monkeypatch.setattr("soundbook.tts.openai_compat.urllib.request.urlopen",
+                        lambda *args, **kwargs: Response())
+    backend = OpenAICompatBackend(TTSConfig(backend="openai_compat",
+                                            endpoint="http://localhost/v1"))
+    with pytest.raises(RuntimeError, match="invalid Content-Length"):
+        backend.synth("测试一句话。")
+
+
+@need_ffmpeg
 def test_openai_compat_rejects_oversized_response(speech_server, home, monkeypatch):
     endpoint, _ = speech_server
     from soundbook.config import TTSConfig

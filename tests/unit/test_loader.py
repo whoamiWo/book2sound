@@ -13,6 +13,54 @@ from helpers import (
 from soundbook.ingest.loader import UnusableBook, load_book
 
 
+def test_zip_member_size_limit_is_rejected(tmp_path, monkeypatch):
+    class FakeInfo:
+        file_size = 300 * 1024 * 1024
+
+    class FakeArchive:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def infolist(self):
+            return [FakeInfo()]
+
+    monkeypatch.setattr("zipfile.ZipFile", FakeArchive)
+    path = tmp_path / "b.epub"
+    path.write_bytes(b"zip")
+    with pytest.raises(UnusableBook, match="larger than 256 MiB"):
+        load_book(path)
+
+
+def test_zip_member_count_limit_is_rejected(tmp_path, monkeypatch):
+    class FakeInfo:
+        file_size = 0
+
+    class FakeArchive:
+        def __init__(self, path):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def infolist(self):
+            return [FakeInfo()] * 10_001
+
+    monkeypatch.setattr("zipfile.ZipFile", FakeArchive)
+    path = tmp_path / "b.epub"
+    path.write_bytes(b"zip")
+    with pytest.raises(UnusableBook, match="10,000"):
+        load_book(path)
+
+
 def test_simple_book_loads(tmp_path):
     book = load_book(simple_book(tmp_path / "b.epub"))
     assert book.info.n_spine == 5

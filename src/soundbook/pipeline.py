@@ -38,7 +38,7 @@ from soundbook.ingest.loader import ParsedBook, load_book
 from soundbook.models import ChapterDraft, SegmentDraft
 from soundbook.segment.segmenter import segment_chapter
 from soundbook.util.atomic import atomic_write_bytes
-from soundbook.util.audio import flac_total_samples, pcm_to_flac
+from soundbook.util.audio import flac_total_samples, pcm_to_flac, validate_flac
 from soundbook.util.disk import check_space
 from soundbook.util.hashing import sha256_bytes, sha256_file
 
@@ -148,7 +148,7 @@ def verify_cached_segments(db: sqlite3.Connection, book_id: str) -> int:
         ok = bool(path) and Path(path).is_file() and not Path(path).is_symlink()
         if ok:
             try:
-                ok = row["n_samples"] > 0 and flac_total_samples(path) == row["n_samples"]
+                ok = row["n_samples"] > 0 and validate_flac(path) == row["n_samples"]
             except Exception:
                 ok = False
         if not ok:
@@ -178,7 +178,7 @@ def _cached_samples(path: Path) -> int | None:
     if path.is_symlink():
         return None
     try:
-        return flac_total_samples(path) or None
+        return validate_flac(path)
     except Exception:  # noqa: BLE001 - corrupted cache: regenerate it
         return None
 

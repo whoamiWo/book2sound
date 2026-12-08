@@ -150,6 +150,17 @@ def load_book(path: str | Path) -> ParsedBook:
         raise UnusableBook(f"not a file: {book_path}")
 
     try:
+        import zipfile
+
+        with zipfile.ZipFile(book_path) as archive:
+            members = archive.infolist()
+            if len(members) > 10_000:
+                raise UnusableBook("EPUB contains more than 10,000 ZIP members")
+            total_size = sum(member.file_size for member in members)
+            if total_size > 2 * 1024 * 1024 * 1024:
+                raise UnusableBook("EPUB uncompressed content exceeds 2 GiB")
+            if any(member.file_size > 256 * 1024 * 1024 for member in members):
+                raise UnusableBook("EPUB contains a member larger than 256 MiB")
         book = epubx.open_book(str(book_path))
     except Exception as exc:  # epubx raises EpubError/ZipFile errors
         raise UnusableBook(f"cannot open EPUB: {exc}") from exc

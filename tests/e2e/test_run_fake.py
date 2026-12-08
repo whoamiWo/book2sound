@@ -192,7 +192,7 @@ def test_second_run_on_a_locked_book_exits_1(book_path, home):
 @need_ffmpeg
 @pytest.mark.parametrize("option", [
     "--rate=0", "--rate=-1", "--rate=nan", "--rate=inf", "--rate=-inf",
-    "--jobs=0", "--max-retries=0",
+    "--jobs=0", "--jobs=129", "--max-retries=0", "--max-retries=1001",
 ])
 def test_invalid_numeric_options_exit_1(book_path, home, option):
     result = _invoke(

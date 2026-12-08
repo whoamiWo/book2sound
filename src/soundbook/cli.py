@@ -650,7 +650,7 @@ def cache_verify(prune: bool) -> None:
     """Check cached FLACs; optionally delete corrupt or unreadable ones."""
 
     config.ensure_dirs()
-    from soundbook.util.audio import flac_total_samples
+    from soundbook.util.audio import validate_flac
 
     files = _cache_files()
     if prune:
@@ -661,7 +661,7 @@ def cache_verify(prune: bool) -> None:
         unreadable: list[Path] = []
         for path in files:
             try:
-                samples = flac_total_samples(path)
+                samples = validate_flac(path)
             except OSError as exc:
                 unreadable.append(path)
                 click.echo(f"could not read {path}: {exc}", err=True)
@@ -760,10 +760,10 @@ def _validate_run_options(rate: float, jobs: int, max_retries: int,
                          bitrate: str | None = None) -> None:
     if not math.isfinite(rate) or rate <= 0:
         _fail(f"--rate must be positive, got {rate}", EXIT_ERROR)
-    if jobs < 1:
-        _fail(f"--jobs must be at least 1, got {jobs}", EXIT_ERROR)
-    if max_retries < 1:
-        _fail(f"--max-retries must be at least 1, got {max_retries}", EXIT_ERROR)
+    if jobs < 1 or jobs > 128:
+        _fail(f"--jobs must be between 1 and 128, got {jobs}", EXIT_ERROR)
+    if max_retries < 1 or max_retries > 1000:
+        _fail(f"--max-retries must be between 1 and 1000, got {max_retries}", EXIT_ERROR)
     if bitrate is not None and not _valid_bitrate(bitrate):
         _fail(f"--bitrate must be a positive AAC bitrate such as 64k or 1.5M, "
               f"got {bitrate}", EXIT_ERROR)
