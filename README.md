@@ -31,7 +31,7 @@ epub2m4b status                      # library overview
 epub2m4b status book.epub            # one book, including failed segments
 epub2m4b status book.epub --json      # machine-readable progress/state
 epub2m4b cache size                    # inspect FLAC cache usage
-epub2m4b cache verify --prune           # remove corrupt cached segments
+epub2m4b cache verify --prune           # remove corrupt/unreadable cached segments
 epub2m4b cache prune --unused           # remove cache files no longer referenced
 epub2m4b cache prune-work                # drop leftover per-book work/ directories
 ```
