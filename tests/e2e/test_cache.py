@@ -87,6 +87,21 @@ def test_cache_prune_older_than_and_dry_run(book_path, home):
     assert len(list(_cache_dir(home).rglob("*.flac"))) == 0
 
 
+def test_cache_symlink_is_not_used_or_deleted_as_external_audio(home):
+    from soundbook.pipeline import _cached_samples
+
+    outside = home / "outside.flac"
+    _make_valid_flac(outside)
+    link = home / "cache" / "zz" / "link.flac"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside)
+    assert _cached_samples(link) is None
+    result = _invoke(["cache", "prune", "--older-than", "0"], home)
+    assert result.exit_code == 0, result.output
+    assert outside.is_file()
+    assert link.is_symlink()
+
+
 def test_cache_deletion_is_blocked_during_synthesis(home):
     from filelock import FileLock
 

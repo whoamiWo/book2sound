@@ -145,7 +145,7 @@ def verify_cached_segments(db: sqlite3.Connection, book_id: str) -> int:
         "SELECT chapter_idx, seg_idx, audio_path, n_samples FROM segments "
         "WHERE book_id=? AND status='done'", (book_id,)).fetchall():
         path = row["audio_path"]
-        ok = bool(path) and Path(path).is_file()
+        ok = bool(path) and Path(path).is_file() and not Path(path).is_symlink()
         if ok:
             try:
                 ok = row["n_samples"] > 0 and flac_total_samples(path) == row["n_samples"]
@@ -175,6 +175,8 @@ class SynthReport:
 
 
 def _cached_samples(path: Path) -> int | None:
+    if path.is_symlink():
+        return None
     try:
         return flac_total_samples(path) or None
     except Exception:  # noqa: BLE001 - corrupted cache: regenerate it
@@ -314,6 +316,7 @@ def build_artifact(
     policies: Policies,
     output: str | Path,
     allow_loudnorm: bool,
+    replace_other: bool = False,
 ) -> AssembleResult:
     # Per-book scratch dir: the book lock only serialises runs on the *same*
     # book, and fixed names like ``concat.txt``/``cover.jpg`` in a shared
@@ -371,6 +374,7 @@ def build_artifact(
             "output_size": Path(result.path).stat().st_size,
             "output_sha256": sha256_file(Path(result.path)),
         },
+        replace_other=replace_other,
     )
     db.commit()
     # GC: the per-book scratch dir is only needed while ffmpeg is running; on

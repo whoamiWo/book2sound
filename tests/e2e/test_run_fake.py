@@ -610,6 +610,34 @@ def test_edited_book_releases_its_old_output_ownership(book_path, home):
 
 
 @need_ffmpeg
+def test_failed_rebuild_preserves_previous_output_ownership(book_path, home, monkeypatch):
+    from soundbook.db import connect
+    original = book_path.read_bytes()
+    out = home / "shared.m4b"
+    first = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert first.exit_code == 0, first.output
+    from helpers import Chapter, make_epub
+    make_epub(book_path, [Chapter(f"修订{i}", [f"新正文{i}"]) for i in range(3)])
+
+    def fail_build(*args, **kwargs):
+        raise OSError("disk failure")
+
+    monkeypatch.setattr("soundbook.cli.build_artifact", fail_build)
+    failed = CliRunner().invoke(cli, ["run", str(book_path), "--tts", "fake", "-o", str(out)],
+                                env={"SOUNDBOOK_HOME": str(home / "home"),
+                                     "SOUNDBOOK_CACHE_DIR": str(home / "cache")})
+    assert failed.exit_code == 1
+    db = connect(home / "home" / "state.sqlite")
+    count = db.execute("SELECT COUNT(*) FROM artifacts WHERE output_path=?",
+                       (str(out),)).fetchone()[0]
+    assert count == 1
+    db.close()
+    book_path.write_bytes(original)
+    restored = _invoke(["run", str(book_path), "--tts", "fake", "-o", str(out)], home)
+    assert restored.exit_code == 0, restored.output
+
+
+@need_ffmpeg
 def test_run_blocks_while_another_process_writes_the_output(book_path, home):
     """The per-output lock must fail fast instead of interleaving ffmpeg runs."""
 

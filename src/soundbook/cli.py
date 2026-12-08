@@ -469,7 +469,7 @@ def _cache_files() -> list[Path]:
     files: list[Path] = []
     for path in root.glob("??/*.flac"):
         try:
-            if path.is_file():
+            if path.is_file() and not path.is_symlink():
                 files.append(path)
         except OSError:
             continue
@@ -921,11 +921,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
             # is the normal "edit then rerun" flow and must keep working.
             same_source = (owner["owner_path"] is not None
                            and Path(owner["owner_path"]).resolve() == book_path.resolve())
-            if same_source:
-                db.execute("DELETE FROM artifacts WHERE book_id=? AND output_path=?",
-                           (owner["book_id"], str(output)))
-                db.commit()
-            else:
+            if not same_source:
                 _fail(f"{output} was built for another book ({owner['book_id'][:12]}…); "
                       f"pass --overwrite to replace it", EXIT_ERROR)
         artifact = get_artifact(db, book_id)
@@ -958,6 +954,7 @@ def run(book: str, out: str | None, tts_name: str, voice: str | None, rate: floa
                     result = build_artifact(
                         db, prepared.book, policies=policies, output=output,
                         allow_loudnorm=tts_name != "fake" and policies.audio.loudnorm,
+                        replace_other=overwrite,
                     )
                 except InsufficientSpace as exc:
                     _fail(str(exc), EXIT_DISK)

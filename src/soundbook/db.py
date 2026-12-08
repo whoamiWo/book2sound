@@ -317,7 +317,17 @@ def failed_segments(db: sqlite3.Connection, book_id: str) -> list[sqlite3.Row]:
 
 def save_artifact(db: sqlite3.Connection, book_id: str, *, output_path: str,
                   fingerprint: str, duration_ms: int, chapter_count: int,
-                  build_opts: dict) -> None:
+                  build_opts: dict, replace_other: bool = False) -> None:
+    if replace_other:
+        db.execute("DELETE FROM artifacts WHERE book_id!=? AND output_path=?",
+                   (book_id, output_path))
+    else:
+        db.execute(
+            "DELETE FROM artifacts WHERE book_id!=? AND output_path=? "
+            "AND book_id IN (SELECT book_id FROM books WHERE path="
+            "(SELECT path FROM books WHERE book_id=?))",
+            (book_id, output_path, book_id),
+        )
     db.execute(
         """
         INSERT INTO artifacts (book_id, output_path, fingerprint, duration_ms,
