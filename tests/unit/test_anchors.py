@@ -86,6 +86,12 @@ def test_path_b_long_prefix_still_aligns():
     assert resolve_anchor(doc, "m", payload=payload) == 2
 
 
+def test_lxml_anchors_accepts_an_empty_document():
+    from soundbook.ingest.anchors import lxml_anchors
+
+    assert lxml_anchors(b"") == ()
+
+
 def test_lxml_anchors_does_not_retain_document_payloads():
     from soundbook.ingest.anchors import lxml_anchors
 

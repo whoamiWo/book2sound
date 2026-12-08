@@ -47,6 +47,8 @@ def lxml_anchors(payload: bytes) -> tuple[Anchor, ...]:
 
     parser = etree.HTMLParser(encoding="utf-8", recover=True)
     root = etree.fromstring(payload, parser)
+    if root is None:
+        return ()
     anchors: list[Anchor] = []
     for el in root.iter():
         dom_id = el.get("id")
