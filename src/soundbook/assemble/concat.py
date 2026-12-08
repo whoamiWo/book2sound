@@ -39,6 +39,8 @@ def _ms(samples: int, sample_rate: int) -> int:
 
 def build_timeline(db: sqlite3.Connection, book_id: str, work_dir: str,
                    *, sample_rate: int = SAMPLE_RATE) -> Timeline:
+    if sample_rate <= 0:
+        raise ValueError("timeline sample rate must be positive")
     rows = db.execute(
         """
         SELECT s.*, c.title AS chapter_title
@@ -69,6 +71,8 @@ def build_timeline(db: sqlite3.Connection, book_id: str, work_dir: str,
         return _ms(samples, sample_rate)
 
     for row in rows:
+        if int(row["n_samples"]) < 0 or int(row["pause_after_ms"] or 0) < 0:
+            raise RuntimeError("timeline contains negative audio duration")
         if row["chapter_idx"] != current:
             if current is not None:
                 spans.append(ChapterSpan(chapter_idx=current, title=current_title,

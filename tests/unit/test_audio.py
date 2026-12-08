@@ -21,6 +21,21 @@ def test_silence_flac_sample_count_roundtrip(tmp_path):
     assert flac_total_samples(path) == 12000
 
 
+def test_zero_silence_does_not_create_an_empty_flac(tmp_path):
+    path, samples = ensure_silence(tmp_path, 0)
+    assert samples == 0
+    assert not path.exists()
+
+
+def test_invalid_silence_parameters_are_rejected(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="nonnegative"):
+        ensure_silence(tmp_path, -1)
+    with pytest.raises(ValueError, match="positive"):
+        ensure_silence(tmp_path, 1, sample_rate=0)
+
+
 def test_ensure_silence_rewrites_truncated_or_wrong_duration_file(tmp_path):
     path = write_silence_flac(tmp_path / "silence-24000-100ms.flac", 1200)
     path.write_bytes(path.read_bytes()[:30])

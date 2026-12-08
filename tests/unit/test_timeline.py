@@ -86,6 +86,28 @@ def test_chapter_pause_belongs_to_the_previous_span(tmp_path, no_silence):
     assert timeline.spans[0].end_ms == 2_400
 
 
+def test_real_timeline_allows_zero_body_pause(tmp_path):
+    db, book_id = _timeline_db(chapters=1)
+    try:
+        timeline = build_timeline(db, book_id, str(tmp_path))
+        assert timeline.total_ms == 1200
+        assert not (tmp_path / "silence-24000-0ms.flac").exists()
+    finally:
+        db.close()
+
+
+def test_invalid_timeline_durations_are_rejected(tmp_path, no_silence):
+    db, book_id = _timeline_db(chapters=1)
+    try:
+        with pytest.raises(ValueError, match="sample rate"):
+            build_timeline(db, book_id, str(tmp_path), sample_rate=0)
+        db.execute("UPDATE segments SET n_samples=-1 WHERE seg_idx=0")
+        with pytest.raises(RuntimeError, match="negative audio duration"):
+            build_timeline(db, book_id, str(tmp_path))
+    finally:
+        db.close()
+
+
 def test_timeline_default_rate_is_24k():
     entry = TimelineEntry(path="/x.flac", n_samples=24_000, kind="body")
     assert Timeline(entries=[entry], spans=[]).total_ms == 1_000

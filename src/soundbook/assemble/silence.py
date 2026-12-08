@@ -17,8 +17,12 @@ def samples_for_ms(ms: int, sample_rate: int = SAMPLE_RATE) -> int:
 
 def ensure_silence(work_dir: str | Path, ms: int, *,
                    sample_rate: int = SAMPLE_RATE) -> tuple[Path, int]:
+    if ms < 0 or sample_rate <= 0:
+        raise ValueError("silence duration must be nonnegative and sample rate positive")
     path = Path(work_dir) / f"silence-{sample_rate}-{ms}ms.flac"
     n_samples = samples_for_ms(ms, sample_rate)
+    if n_samples == 0:
+        return path, 0
     if not path.is_file():
         write_silence_flac(path, n_samples, sample_rate=sample_rate)
     else:
